@@ -131,6 +131,7 @@ table{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}td{padd
 {
 'use strict';
 /* ===== 工具 ===== */
+const APP_VER='2026-12-12 原圖版';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>Math.round(n||0).toLocaleString('zh-TW');
@@ -237,7 +238,8 @@ async function handleFiles(files){
       const big=toCanvas(img,2600);
       const inv=invoiceFromQRs(findQRs(big));
       const photo=toCanvas(img,1568).toDataURL('image/jpeg',.85),thumb=toCanvas(img,240).toDataURL('image/jpeg',.7);
-      const full=await new Promise(res=>toCanvas(img,2400).toBlob(res,'image/jpeg',.85));
+      // 保存原始檔（不壓縮），瀏覽器無法顯示的格式才轉成高畫質 JPEG
+      const full=/^image\/(jpeg|png|webp|gif)$/.test(f.type)?f:await new Promise(res=>toCanvas(img,4000).toBlob(res,'image/jpeg',.92));
       URL.revokeObjectURL(img.src);
       const r={id:uid(),createdAt:Date.now(),status:'pending',image:photo,thumb,hasImg:!!full,store:'',date:'',total:null,items:[],source:'photo'};
       if(inv){
@@ -387,7 +389,7 @@ function pieHTML(byCat,center){
 }
 async function openViewer(id){
   const r=S.receipts.find(x=>x.id===id);let blob=await getImg(id),url;
-  if(blob)url=URL.createObjectURL(blob);else if(r&&r.image)url=r.image;else if(r&&r.thumb){url=r.thumb;toast('這筆只有縮圖（新版之前拍的）')}else return;
+  if(blob)url=URL.createObjectURL(blob);else if(r&&r.image)url=r.image;else if(r&&r.thumb){url=r.thumb;toast('這筆是舊版拍的，只存了縮圖。之後新拍或上傳的都能看原圖。',4500)}else{toast('這筆沒有圖片');return}
   const v=document.createElement('div');v.className='viewer';
   v.innerHTML=`<div class="bar"><button data-z="-1" aria-label="縮小">−</button><button data-z="0" aria-label="符合畫面" style="font-size:14px;padding:0 12px">符合</button><button data-z="1" aria-label="放大">＋</button><span style="flex:1"></span><button data-x aria-label="關閉">✕</button></div><div class="stage"><img alt="發票原圖"></div>`;
   document.body.appendChild(v);document.body.style.overflow='hidden';
@@ -543,6 +545,7 @@ function vSettings(){
   <label class="f" for="sOld">刪除幾個月以前的照片（帳目會保留）</label><div class="row"><select id="sOld"><option value="3">3 個月</option><option value="6" selected>6 個月</option><option value="12">12 個月</option></select><button class="btn sec" data-act="clean" style="flex:none">刪除</button></div></sec>
   <sec><h2>備份</h2><div class="row" style="justify-content:flex-start"><button class="btn sec" data-act="backup">匯出備份</button><button class="btn ghost" data-act="restore">從備份還原</button></div><div class="tip">備份檔只含帳目和類別，不含照片。</div></sec>`;
   showUsage();
+  $('#view').insertAdjacentHTML('beforeend',`<div class="mute" style="text-align:center;padding:16px 0">版本 ${APP_VER}</div>`);
 }
 async function saveSettings(){S.settings.alertPct=+$('#sPct').value||30;S.settings.budget=Math.max(0,+$('#sBud').value||0);S.settings.apiKey=$('#sKey').value.trim();S.settings.model=$('#sModel').value.trim()||'claude-sonnet-5-5';await saveMeta();toast('已儲存');processQueue()}
 async function addCat(){const n=((await ask('新類別名稱'))||'').trim();if(n&&!S.cats.includes(n)){S.cats.push(n);await saveMeta();render()}}
@@ -604,7 +607,7 @@ addEventListener('online',()=>{updateStatus();processQueue()});
 addEventListener('offline',updateStatus);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.view!=='review'){render();processQueue()}});
 setInterval(processQueue,60000);
-if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker' in navigator){let re=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(re)return;re=true;location.reload()});navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{})}
 render();
 load().then(()=>{render();processQueue()}).catch(e=>{$('#view').innerHTML='<div class="alert">無法開啟資料庫：'+esc(e.message)+'</div>'});
 }
