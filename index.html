@@ -91,7 +91,13 @@ label.f{display:block;margin:12px 0 4px;font-size:14px;color:var(--mute)}
 </style>
 <style>
 .card{background:var(--card);border-radius:18px;padding:14px 16px 16px;margin-top:14px}
-.thumb{width:64px;height:64px;object-fit:cover;background:var(--soft);flex:none}
+.thumb{width:72px;height:72px;object-fit:cover;background:var(--soft);flex:none;border-radius:10px;cursor:zoom-in;border:1px solid var(--line)}
+.mini{display:block;width:40px;height:40px;object-fit:cover;border-radius:6px;margin-top:4px;cursor:zoom-in;border:1px solid var(--line)}
+.viewer{position:fixed;inset:0;z-index:30;background:rgba(10,20,14,.94);display:flex;flex-direction:column}
+.viewer .bar{background:#0d1a12;display:flex;gap:8px;justify-content:space-between;align-items:center;padding:calc(env(safe-area-inset-top) + 8px) 12px 8px;color:#fff}
+.viewer .bar button{background:rgba(255,255,255,.16);color:#fff;border:0;border-radius:10px;min-width:44px;min-height:44px;font-size:18px;font-weight:800;cursor:pointer}
+.viewer .stage{flex:1;overflow:auto;touch-action:pan-x pan-y;display:flex}
+.viewer img{margin:auto;display:block;max-width:none;user-select:none;-webkit-user-drag:none}
 .item{display:grid;grid-template-columns:minmax(0,1fr) 92px;gap:6px;padding:8px 0;border-top:1px solid var(--line)}
 .item select{grid-column:1/3}
 .newtag{font-size:12px;background:var(--red);color:#fff;padding:1px 6px;margin-left:4px}
@@ -139,7 +145,7 @@ const DEFAULT_CATS=['餐飲','食品雜貨','飲料','零食','日用品','交�
 
 /* ===== 儲存：全部存在這支手機（IndexedDB） ===== */
 let ldb=null;
-function openLocal(){return new Promise(res=>{try{const r=indexedDB.open('invoice-local',2);r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains('q'))d.createObjectStore('q',{keyPath:'id'});if(!d.objectStoreNames.contains('meta'))d.createObjectStore('meta')};r.onsuccess=()=>{ldb=r.result;res()};r.onerror=()=>res()}catch(e){res()}})}
+function openLocal(){return new Promise(res=>{try{const r=indexedDB.open('invoice-local',3);r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains('q'))d.createObjectStore('q',{keyPath:'id'});if(!d.objectStoreNames.contains('meta'))d.createObjectStore('meta');if(!d.objectStoreNames.contains('img'))d.createObjectStore('img')};r.onsuccess=()=>{ldb=r.result;res()};r.onerror=()=>res()}catch(e){res()}})}
 function ltx(store,mode,fn){return new Promise(res=>{if(!ldb)return res(null);try{const t=ldb.transaction(store,mode);const q=fn(t.objectStore(store));t.oncomplete=()=>res(q&&q.result);t.onerror=()=>res(null)}catch(e){res(null)}})}
 const S={cats:DEFAULT_CATS.slice(),rules:{},settings:{alertPct:30,budget:0,apiKey:'',model:'claude-sonnet-5-5'},receipts:[],view:'home',rep:{mode:'month',anchor:new Date(),q:''},busy:false,ready:false};
 window.S=S;
@@ -156,7 +162,9 @@ async function saveR(r){
   const i=S.receipts.findIndex(x=>x.id===r.id);if(i>=0)S.receipts[i]=r;else S.receipts.push(r);
   await ltx('q','readwrite',s=>s.put(JSON.parse(JSON.stringify(r))));
 }
-async function delR(id){S.receipts=S.receipts.filter(x=>x.id!==id);await ltx('q','readwrite',s=>s.delete(id))}
+async function delR(id){S.receipts=S.receipts.filter(x=>x.id!==id);await ltx('q','readwrite',s=>s.delete(id));await ltx('img','readwrite',s=>s.delete(id))}
+const putImg=(id,blob)=>ltx('img','readwrite',s=>s.put(blob,id));
+const getImg=id=>ltx('img','readonly',s=>s.get(id));
 async function saveMeta(){await ltx('meta','readwrite',s=>s.put(JSON.parse(JSON.stringify({cats:S.cats,rules:S.rules,settings:S.settings})),'meta'))}
 
 function ask(msg,def='',input=true){return new Promise(res=>{const m=document.createElement('div');m.className='modal';m.innerHTML=`<div><div style="margin-bottom:12px;font-weight:700">${esc(msg)}</div>${input?`<input id="mIn" value="${esc(def)}">`:''}<div class="row" style="margin-top:14px"><button class="btn sec" id="mNo">取消</button><button class="btn" id="mOk">確定</button></div></div>`;document.body.appendChild(m);const inp=m.querySelector('#mIn');if(inp)inp.focus();m.querySelector('#mNo').onclick=()=>{m.remove();res(null)};m.querySelector('#mOk').onclick=()=>{const v=inp?inp.value:true;m.remove();res(v)}})}
@@ -165,22 +173,33 @@ const askYes=msg=>ask(msg,'',false).then(v=>!!v);
 /* ===== 圖片 / QR Code ===== */
 function loadImg(file){return new Promise((res,rej)=>{const img=new Image();img.onload=()=>res(img);img.onerror=()=>rej(new Error('無法讀取圖片'));img.src=URL.createObjectURL(file)})}
 function toCanvas(img,max){const sc=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));const c=document.createElement('canvas');c.width=Math.round(img.naturalWidth*sc);c.height=Math.round(img.naturalHeight*sc);c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c}
-function scanRegion(c,x,y,w,h){if(w<50||h<50||typeof jsQR!=='function')return null;try{const d=c.getContext('2d').getImageData(x,y,w,h);return jsQR(d.data,w,h,{inversionAttempts:'dontInvert'})}catch(e){return null}}
+function scanRegion(c,x,y,w,h){if(w<50||h<50||typeof jsQR!=='function')return null;try{const d=c.getContext('2d').getImageData(x,y,w,h);return jsQR(d.data,w,h,{inversionAttempts:'attemptBoth'})}catch(e){return null}}
+// 在區塊裡找 QR Code；k>1 時先放大（截圖裡的 QR Code 常常很小）。回傳結果與它在整張圖的四角
+function scanAt(c,x,y,w,h,k){
+  x=Math.max(0,x|0);y=Math.max(0,y|0);w=Math.min(w|0,c.width-x);h=Math.min(h|0,c.height-y);
+  if(w<40||h<40)return null;
+  k=Math.min(k,2200/Math.max(w,h));if(k<1)k=1;
+  const z=document.createElement('canvas');z.width=Math.round(w*k);z.height=Math.round(h*k);
+  const g=z.getContext('2d');g.imageSmoothingEnabled=false;g.drawImage(c,x,y,w,h,0,0,z.width,z.height);
+  const r=scanRegion(z,0,0,z.width,z.height);if(!r||!r.binaryData)return null;
+  const L=r.location,P=['topLeftCorner','topRightCorner','bottomLeftCorner','bottomRightCorner'].map(p=>({x:x+L[p].x/k,y:y+L[p].y/k}));
+  return{r,P};
+}
+
 function findQRs(c){
-  const W=c.width,H=c.height,hw=Math.floor(W/2),hh=Math.floor(H/2),out=[];
-  const add=r=>{if(r&&r.binaryData&&!out.some(o=>o.data===r.data))out.push(r)};
+  const W=c.width,H=c.height,out=[];
   const cp=document.createElement('canvas');cp.width=W;cp.height=H;const g=cp.getContext('2d');g.drawImage(c,0,0);
-  const wins=[[0,0,W,H],[0,0,W*.65,H],[W*.35,0,W*.65,H],[0,0,hw,H],[hw,0,W-hw,H],[0,0,W,H*.65],[0,H*.35,W,H*.65]].map(a=>a.map(Math.floor));
-  for(let k=0;k<3;k++){
-    let r=null,ox=0,oy=0;
-    for(const[x,y,w,h]of wins){r=scanRegion(cp,x,y,w,h);if(r){ox=x;oy=y;break}}
-    if(!r)break;add(r);
-    const L=r.location,P=['topLeftCorner','topRightCorner','bottomLeftCorner','bottomRightCorner'].map(p=>({x:L[p].x+ox,y:L[p].y+oy}));
-    const xs=P.map(p=>p.x),ys=P.map(p=>p.y),x0=Math.min(...xs),y0=Math.min(...ys),w=Math.max(...xs)-x0,h=Math.max(...ys)-y0,m=w*.12;
+  const wins=[[0,0,W,H,1],[0,0,W*.65,H,1],[W*.35,0,W*.65,H,1],[0,0,W,H*.55,1],[0,H*.45,W,H*.55,1]];
+  for(let i=0;i<3;i++)for(let j=0;j<4;j++)wins.push([i*W/3-W*.08,j*H/4-H*.06,W/3+W*.16,H/4+H*.12,2]);
+  for(let n=0;n<4;n++){
+    let hit=null;
+    for(const[x,y,w,h,k]of wins){hit=scanAt(cp,x,y,w,h,k);if(hit)break}
+    if(!hit)break;
+    if(!out.some(o=>o.data===hit.r.data))out.push(hit.r);
+    const xs=hit.P.map(p=>p.x),ys=hit.P.map(p=>p.y),x0=Math.min(...xs),y0=Math.min(...ys),w=Math.max(...xs)-x0,h=Math.max(...ys)-y0,m=Math.max(w,h)*.15;
     g.fillStyle='#fff';g.fillRect(x0-m,y0-m,w+2*m,h+2*m);
+    if(out.some(o=>HEAD.test(latin1(o.binaryData)))&&out.some(o=>latin1(o.binaryData).startsWith('**')))break;
   }
-  if(out.length<2){add(scanRegion(c,0,0,hw,H));add(scanRegion(c,hw,0,W-hw,H))}
-  if(out.length<2){add(scanRegion(c,0,0,W,hh));add(scanRegion(c,0,hh,W,H-hh))}
   return out;
 }
 const latin1=b=>String.fromCharCode(...b.slice(0,120));
@@ -190,7 +209,7 @@ function parseInvoice(ls,rs,enc){
   const m=ls.match(HEAD);if(!m)return null;
   const y=+m[2].slice(0,3)+1911,mo=m[2].slice(3,5),d=m[2].slice(5,7);
   const parts=ls.slice(77).split(':');enc=enc??parts[4];
-  let ip=parts.slice(5);if(rs)ip=ip.concat(rs.replace(/^\*\*/,'').split(':'));
+  let ip=parts.slice(5);while(ip.length&&ip[ip.length-1].trim()==='')ip.pop();if(rs)ip=ip.concat(rs.replace(/^\*\*/,'').split(':'));
   const items=[];
   for(let i=0;i+2<ip.length;i+=3){
     let name=(ip[i]||'').trim();const q=parseFloat(ip[i+1]),p=parseFloat(ip[i+2]);
@@ -215,16 +234,19 @@ async function handleFiles(files){
   for(const f of files){
     try{
       const img=await loadImg(f);
-      const inv=invoiceFromQRs(findQRs(toCanvas(img,2200)));
-      const photo=toCanvas(img,1568).toDataURL('image/jpeg',.82),thumb=toCanvas(img,240).toDataURL('image/jpeg',.7);
+      const big=toCanvas(img,2600);
+      const inv=invoiceFromQRs(findQRs(big));
+      const photo=toCanvas(img,1568).toDataURL('image/jpeg',.85),thumb=toCanvas(img,240).toDataURL('image/jpeg',.7);
+      const full=await new Promise(res=>toCanvas(img,2400).toBlob(res,'image/jpeg',.85));
       URL.revokeObjectURL(img.src);
-      const r={id:uid(),createdAt:Date.now(),status:'pending',image:photo,thumb,store:'',date:'',total:null,items:[],source:'photo'};
+      const r={id:uid(),createdAt:Date.now(),status:'pending',image:photo,thumb,hasImg:!!full,store:'',date:'',total:null,items:[],source:'photo'};
       if(inv){
         if(S.receipts.some(x=>x.invNo===inv.invNo)){toast(`發票 ${inv.invNo} 已記錄過，略過`);continue}
         const sum=inv.items.reduce((a,b)=>a+b.amount,0);
         Object.assign(r,{source:'qr',invNo:inv.invNo,sellerId:inv.sellerId,date:inv.date,total:inv.total,items:inv.items,needsImage:!inv.items.length||Math.abs(sum-inv.total)>1});
         if(!r.needsImage&&r.items.every(it=>S.rules[it.name])){r.items.forEach(it=>it.category=S.rules[it.name]);r.status='review'}
       }
+      if(full)await putImg(r.id,full);
       await saveR(r);n++;
     }catch(e){toast('處理照片失敗：'+e.message)}
   }
@@ -237,10 +259,10 @@ async function callClaude(r){
   const learned=Object.entries(S.rules).slice(-80).map(([k,v])=>`${k} → ${v}`).join('\n');
   let t=`你是台灣使用者的記帳助理。\n現有類別：${S.cats.join('、')}\n\n使用者以前確認過的分類（請學習這個人的分類習慣）：\n${learned||'（尚無）'}\n\n`;
   if(r.source==='qr'){
-    t+=`這張電子發票的 QR Code 已解出（品名與金額以此為準，保持原順序）：\n日期：${r.date}\n總額：${r.total}\n品項：\n${r.items.map(i=>`- ${i.name} ×${i.qty} = ${i.amount}`).join('\n')}\n`;
-    if(r.needsImage)t+='QR Code 的品項不完整或與總額不符，請以附上的照片補齊所有品項，並讀出商店名稱。\n';
-  }else t+='請從附上的照片讀出：商店名稱、日期（民國年請換成西元）、每個品項的中文品名、數量、小計金額，以及實付總額。品名照抄收據上的中文。\n';
-  t+=`接著依品名判斷每個品項的類別。優先使用現有類別；都不合適時，取一個簡短的新類別名稱（2–5 個中文字）並把 new_category 設為 true。照片看不清楚或不是收據時，items 給空陣列並在 note 說明。
+    t+=`這張電子發票的 QR Code 已解出（品名與金額以此為準，保持原順序）：\n發票號碼：${r.invNo}\n賣方統編：${r.sellerId||''}\n日期：${r.date}\n總額：${r.total}\n品項：\n${r.items.map(i=>`- ${i.name} ×${i.qty} = ${i.amount}`).join('\n')}\n`;
+    if(r.needsImage)t+='QR Code 裡沒有明細，或明細不完整、與總額不符。請從附上的圖片（可能是紙本發票、手機雲端發票 App 的截圖或發票明細截圖）補齊所有品項，並讀出商店名稱。如果圖片上完全沒有明細（例如只有 QR Code），就建立一個品項：品名用「商店名稱＋消費」，看不出商店就用「發票消費」，金額等於總額，類別依商店類型判斷。\n';
+  }else t+='附上的圖片可能是紙本收據、發票，或手機上的雲端發票／電子發票截圖（例如財政部統一發票兌獎 App、超商或電商 App 的消費明細）。請讀出：商店名稱、日期（民國年請換成西元）、每個品項的中文品名、數量、小計金額，以及實付總額。品名照抄收據上的中文。\n';
+  t+=`接著依品名判斷每個品項的類別。優先使用現有類別；都不合適時，取一個簡短的新類別名稱（2–5 個中文字）並把 new_category 設為 true。截圖若有多張發票，只讀最主要（最完整）的那一張，並在 note 提醒。圖片看不清楚或不是收據時，items 給空陣列並在 note 說明。
 只回覆一個 JSON 物件，不要其他文字，格式：
 {"store":"商店名稱或空字串","date":"YYYY-MM-DD 或空字串","total":數字或null,"items":[{"name":"品名","qty":1,"amount":小計,"category":"類別","new_category":false}],"note":"需要提醒的事或空字串"}`;
   const content=[];
@@ -261,6 +283,7 @@ function applyAI(r,out){
     r.items.forEach((it,k)=>{const a=(ai[k]&&ai[k].name===it.name)?ai[k]:(ai.find(x=>x.name===it.name)||ai[k]);it.category=a?a.category:'其他'});
   }else{
     r.items=ai.filter(i=>i.name);
+    if(!r.items.length&&r.total>0)r.items=[{name:(out.store||r.store||'發票')+'消費',qty:1,amount:r.total,category:'其他'}];
     if(out.date&&/^\d{4}-\d{2}-\d{2}$/.test(out.date))r.date=r.date||out.date;
     if(out.total!=null&&r.total==null)r.total=Math.round(out.total);
   }
@@ -360,13 +383,35 @@ function pieHTML(byCat,center){
   return`<div class="pie"><svg viewBox="0 0 200 200" role="img" aria-label="各類別占比圓餅圖">${segs}${lbls}<text x="100" y="96" text-anchor="middle" font-size="12" fill="var(--mute)">${esc(center||'合計')}</text><text x="100" y="116" text-anchor="middle" font-size="18" font-weight="800" fill="var(--ink)">${money(tot)}</text></svg>
   <ul>${ent.map(([c,v],i)=>`<li><i style="background:${PIE[i%PIE.length]}"></i><span>${esc(c)}</span><b class="num">${money(v)}</b><span class="p">${(v/tot*100).toFixed(1)}%</span></li>`).join('')}</ul></div>`;
 }
-function rowHTML(r){return`<div class="recent" data-edit="${esc(r.id)}" style="cursor:pointer"><span class="d">${esc(r.date.slice(5).replace('-','/'))}</span><span class="s">${esc(r.store||r.items[0]?.name||'（未填）')}</span><b class="num">${money(rSum(r))}</b><span class="c">${r.items.map(i=>esc(i.name)+'・'+esc(i.category)).join('　')}</span></div>`}
+async function openViewer(id){
+  const r=S.receipts.find(x=>x.id===id);let blob=await getImg(id),url;
+  if(blob)url=URL.createObjectURL(blob);else if(r&&r.image)url=r.image;else if(r&&r.thumb){url=r.thumb;toast('這筆只有縮圖（新版之前拍的）')}else return;
+  const v=document.createElement('div');v.className='viewer';
+  v.innerHTML=`<div class="bar"><button data-z="-1" aria-label="縮小">−</button><button data-z="0" aria-label="符合畫面" style="font-size:14px;padding:0 12px">符合</button><button data-z="1" aria-label="放大">＋</button><span style="flex:1"></span><button data-x aria-label="關閉">✕</button></div><div class="stage"><img alt="發票原圖"></div>`;
+  document.body.appendChild(v);document.body.style.overflow='hidden';
+  const st=v.querySelector('.stage'),im=v.querySelector('img');let fit=1,z=1;
+  const apply=(nz,cx,cy)=>{const old=z;z=Math.max(fit,Math.min(fit*6,nz));const sx=st.scrollLeft,sy=st.scrollTop;im.style.width=im.naturalWidth*z+'px';if(cx!=null){st.scrollLeft=(sx+cx)*z/old-cx;st.scrollTop=(sy+cy)*z/old-cy}};
+  im.onload=()=>{fit=Math.min(st.clientWidth/im.naturalWidth,st.clientHeight/im.naturalHeight,1);apply(fit)};
+  im.src=url;
+  const close=()=>{v.remove();document.body.style.overflow='';if(blob)URL.revokeObjectURL(url);removeEventListener('keydown',key)};
+  const key=e=>{if(e.key==='Escape')close()};addEventListener('keydown',key);
+  v.querySelector('.bar').onclick=e=>{const b=e.target.closest('button');if(!b)return;if('x' in b.dataset)return close();const k=+b.dataset.z;const c=[st.clientWidth/2,st.clientHeight/2];apply(k===0?fit:z*(k>0?1.6:1/1.6),...c)};
+  let last=0;im.addEventListener('click',e=>{const now=Date.now();if(now-last<300){const b=st.getBoundingClientRect();apply(z>fit*1.2?fit:fit*2.5,e.clientX-b.left,e.clientY-b.top)}last=now});
+  // 兩指縮放
+  const pts=new Map();let d0=0,z0=1;
+  st.addEventListener('pointerdown',e=>{pts.set(e.pointerId,e);if(pts.size===2){const[a,b]=[...pts.values()];d0=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);z0=z}});
+  st.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;pts.set(e.pointerId,e);if(pts.size===2&&d0){const[a,b]=[...pts.values()],bb=st.getBoundingClientRect();apply(z0*Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)/d0,(a.clientX+b.clientX)/2-bb.left,(a.clientY+b.clientY)/2-bb.top);e.preventDefault()}},{passive:false});
+  const up=e=>{pts.delete(e.pointerId);if(pts.size<2)d0=0};st.addEventListener('pointerup',up);st.addEventListener('pointercancel',up);
+  st.addEventListener('touchmove',e=>{if(e.touches.length>1)e.preventDefault()},{passive:false});
+  v.querySelector('[data-x]').focus();
+}
+function rowHTML(r){return`<div class="recent" data-edit="${esc(r.id)}" style="cursor:pointer"><span class="d">${esc(r.date.slice(5).replace('-','/'))}${r.thumb?`<img class="mini" src="${esc(r.thumb)}" alt="看大圖" data-img="${esc(r.id)}">`:''}</span><span class="s">${esc(r.store||r.items[0]?.name||'（未填）')}</span><b class="num">${money(rSum(r))}</b><span class="c">${r.items.map(i=>esc(i.name)+'・'+esc(i.category)).join('　')}</span></div>`}
 function vScan(){
   $('#view').innerHTML=`<sec style="border:0"><h2 style="font-size:24px;margin-top:8px">記一筆</h2>
   <button class="btn red full" data-act="cam" style="min-height:56px;font-size:17px">拍發票 / 收據</button>
-  <button class="btn sec full" data-act="pic">從相簿選（可多張）</button>
+  <button class="btn sec full" data-act="pic">上傳截圖 / 從相簿選（可多張）</button>
   <button class="btn ghost full" data-act="manual">手動輸入（現金、沒有收據）</button>
-  <div class="tip">・電子發票：讓左右兩個 QR Code 清楚入鏡，品名直接從 QR Code 讀出，最準。<br>・沒有 QR Code 的收據：拍清楚品名與金額，AI 會讀中文品名。<br>・沒網路也可以拍，連上網路後自動判斷。<br>・AI 判斷需要在「設定」填入你的 Claude API 金鑰。</div></sec>`;
+  <div class="tip">・電子發票：讓左右兩個 QR Code 清楚入鏡，品名直接從 QR Code 讀出，最準。<br>・雲端發票、電商或超商 App 的明細：直接截圖上傳，AI 會讀出明細並分類。<br>・QR Code 裡沒有明細時，AI 會改看圖片；只有 QR Code 也能記下金額與日期。<br>・沒有 QR Code 的收據：拍清楚品名與金額，AI 會讀中文品名。<br>・沒網路也可以拍，連上網路後自動判斷。<br>・AI 判斷需要在「設定」填入你的 Claude API 金鑰。</div></sec>`;
 }
 async function manualNew(){
   const r={id:uid(),createdAt:Date.now(),status:'review',store:'',date:ymd(new Date()),total:null,items:[{name:'',qty:1,amount:0,category:S.cats[0]||'其他'}],source:'manual',thumb:''};
@@ -377,12 +422,13 @@ function vReview(){
   const list=S.receipts.filter(r=>r.status==='review'||r.status==='error').sort((a,b)=>a.createdAt-b.createdAt);
   const pend=S.receipts.filter(r=>r.status==='pending');
   let h=`<h2 style="font-size:24px;margin:18px 0 4px">待確認</h2>`;
+  if(pend.length)h+=`<div class="card"><div class="mute" style="margin-bottom:8px">待 AI 判斷的圖片${!S.settings.apiKey?'（需先到設定填 API 金鑰）':''}</div><div style="display:flex;gap:8px;flex-wrap:wrap">${pend.map(r=>`<img class="thumb" src="${esc(r.thumb)}" alt="看大圖" data-img="${esc(r.id)}">`).join('')}</div></div>`;
   if(pend.length)h+=`<div class="alert ok">${pend.length} 張排隊等 AI 判斷 ${navigator.onLine&&S.settings.apiKey?`<button class="btn sm sec" data-act="run">立即判斷</button>`:''}</div>`;
   if(!list.length)h+=`<div class="mute" style="padding:20px 0">目前沒有要確認的紀錄。</div>`;
   for(const r of list){
-    if(r.status==='error'){h+=`<div class="card"><div class="row" style="justify-content:flex-start"><img class="thumb" src="${esc(r.thumb)}" alt=""><div><b>AI 判斷失敗</b><div class="mute">${esc(r.error)}</div></div></div><div class="row" style="margin-top:10px"><button class="btn sec" data-retry="${esc(r.id)}">重試</button><button class="btn ghost" data-del="${esc(r.id)}">刪除</button></div></div>`;continue}
+    if(r.status==='error'){h+=`<div class="card"><div class="row" style="justify-content:flex-start"><img class="thumb" src="${esc(r.thumb)}" alt="看大圖" data-img="${esc(r.id)}"><div><b>AI 判斷失敗</b><div class="mute">${esc(r.error)}</div></div></div><div class="row" style="margin-top:10px"><button class="btn sec" data-retry="${esc(r.id)}">重試</button><button class="btn ghost" data-del="${esc(r.id)}">刪除</button></div></div>`;continue}
     const sum=rSum(r);
-    h+=`<div class="card" id="c_${esc(r.id)}"><div class="row" style="align-items:flex-start;justify-content:flex-start">${r.thumb?`<img class="thumb" src="${esc(r.thumb)}" alt="">`:''}<div style="flex:1">
+    h+=`<div class="card" id="c_${esc(r.id)}"><div class="row" style="align-items:flex-start;justify-content:flex-start">${r.thumb?`<img class="thumb" src="${esc(r.thumb)}" alt="看大圖" data-img="${esc(r.id)}">`:''}<div style="flex:1">
       <input data-f="store" placeholder="商店名稱" value="${esc(r.store)}" style="margin-bottom:6px"><input data-f="date" type="date" value="${esc(r.date)}"></div></div>
       ${r.invNo?`<div class="mute" style="margin-top:6px">發票 ${esc(r.invNo)}・QR Code 讀取</div>`:''}
       ${r.note?`<div class="alert">AI：${esc(r.note)}</div>`:''}
@@ -419,8 +465,8 @@ async function confirmAll(){
 }
 async function removeR(id){
   const r=S.receipts.find(x=>x.id===id);if(!r)return;
-  await delR(id);render();
-  toast('已刪除',5000,{label:'復原',fn:async()=>{await saveR(r);render()}});
+  const img=await getImg(id);await delR(id);render();
+  toast('已刪除',5000,{label:'復原',fn:async()=>{if(img)await putImg(id,img);await saveR(r);render()}});
 }
 
 /* ===== 報表 ===== */
@@ -491,7 +537,10 @@ function vSettings(){
   <div class="tip">金鑰到 console.anthropic.com 的 API Keys 建立。金鑰和所有記帳資料只存在這支手機，不會上傳到其他地方；換手機前請先「匯出備份」。</div></sec>
   <sec><h2>類別（點一下改名或刪除）</h2>${S.cats.map((c,i)=>`<button class="chip" data-cat="${i}">${esc(c)}</button>`).join('')}<div style="margin-top:10px"><button class="btn sec" data-act="addcat">＋ 新增類別</button></div>
   <div class="tip">已學會 ${Object.keys(S.rules).length} 個品名的分類，下次遇到會自動套用。</div></sec>
-  <sec><h2>備份</h2><div class="row" style="justify-content:flex-start"><button class="btn sec" data-act="backup">匯出備份</button><button class="btn ghost" data-act="restore">從備份還原</button></div></sec>`;
+  <sec><h2>發票照片</h2><div class="mute" id="usage">計算使用空間中…</div>
+  <label class="f" for="sOld">刪除幾個月以前的照片（帳目會保留）</label><div class="row"><select id="sOld"><option value="3">3 個月</option><option value="6" selected>6 個月</option><option value="12">12 個月</option></select><button class="btn sec" data-act="clean" style="flex:none">刪除</button></div></sec>
+  <sec><h2>備份</h2><div class="row" style="justify-content:flex-start"><button class="btn sec" data-act="backup">匯出備份</button><button class="btn ghost" data-act="restore">從備份還原</button></div><div class="tip">備份檔只含帳目和類別，不含照片。</div></sec>`;
+  showUsage();
 }
 async function saveSettings(){S.settings.alertPct=+$('#sPct').value||30;S.settings.budget=Math.max(0,+$('#sBud').value||0);S.settings.apiKey=$('#sKey').value.trim();S.settings.model=$('#sModel').value.trim()||'claude-sonnet-5-5';await saveMeta();toast('已儲存');processQueue()}
 async function addCat(){const n=((await ask('新類別名稱'))||'').trim();if(n&&!S.cats.includes(n)){S.cats.push(n);await saveMeta();render()}}
@@ -505,6 +554,19 @@ async function renameCat(i){
   for(const r of S.receipts){let ch=false;r.items.forEach(it=>{if(it.category===old){it.category=to;ch=true}});if(ch)await saveR(r)}
   await saveMeta();render();
 }
+async function showUsage(){
+  const n=S.receipts.filter(r=>r.hasImg).length;let t=`共 ${n} 張大圖`;
+  try{const e=await navigator.storage.estimate();t+=`，App 使用約 ${(e.usage/1048576).toFixed(0)} MB`}catch(e){}
+  const el=$('#usage');if(el)el.textContent=t+'。點縮圖可看大圖。';
+}
+async function cleanImgs(){
+  const m=+$('#sOld').value,d=new Date();d.setMonth(d.getMonth()-m);const cut=ymd(d);
+  const list=S.receipts.filter(r=>r.hasImg&&r.status==='done'&&r.date<cut);
+  if(!list.length){toast('沒有那麼舊的照片');return}
+  if(!await askYes(`刪除 ${list.length} 張 ${m} 個月前的大圖？帳目和縮圖會保留。`))return;
+  for(const r of list){await ltx('img','readwrite',s=>s.delete(r.id));r.hasImg=false;await saveR(r)}
+  toast('已刪除');showUsage();
+}
 function backup(){download(`發票記帳備份_${ymd(new Date())}.json`,JSON.stringify({v:1,at:new Date().toISOString(),cats:S.cats,rules:S.rules,settings:{...S.settings,apiKey:''},receipts:doneR().map(({image,...r})=>r)}),'application/json')}
 async function restore(file){
   try{const d=JSON.parse(await file.text());if(!d.receipts)throw new Error('格式不對');
@@ -517,6 +579,7 @@ async function restore(file){
 /* ===== 事件 ===== */
 $('#nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b)go(b.dataset.v)});
 $('#view').addEventListener('click',async e=>{
+  const im=e.target.closest('[data-img]');if(im){e.stopPropagation();return openViewer(im.dataset.img)}
   const t=e.target.closest('[data-go],[data-act],[data-del],[data-add],[data-ok],[data-retry],[data-edit],[data-mode],[data-shift],[data-csv],[data-cat]');if(!t)return;
   const d=t.dataset;if(t.tagName==='A')e.preventDefault();
   if(d.go)return go(d.go);
@@ -529,7 +592,7 @@ $('#view').addEventListener('click',async e=>{
   if(d.cat)return renameCat(+d.cat);
   if(d.retry){const r=S.receipts.find(x=>x.id===d.retry);if(!r.image){toast('照片已不存在，請重拍');return}r.status='pending';await saveR(r);render();return processQueue()}
   if(d.add){const r=S.receipts.find(x=>x.id===d.add);readCard(r);r.items.push({name:'',qty:1,amount:0,category:S.cats[0]||'其他'});await saveR(r);return render()}
-  ({cam:()=>$('#camIn').click(),pic:()=>$('#picIn').click(),manual:manualNew,run:processQueue,all:confirmAll,save:saveSettings,addcat:addCat,backup,restore:()=>$('#bakIn').click()})[d.act]?.();
+  ({clean:cleanImgs,cam:()=>$('#camIn').click(),pic:()=>$('#picIn').click(),manual:manualNew,run:processQueue,all:confirmAll,save:saveSettings,addcat:addCat,backup,restore:()=>$('#bakIn').click()})[d.act]?.();
 });
 $('#view').addEventListener('change',e=>{if(e.target.matches('select[data-f=cat]')&&e.target.value==='__new')newCatFor(e.target)});
 $('#camIn').onchange=e=>{handleFiles([...e.target.files]);e.target.value=''};
