@@ -261,10 +261,10 @@ async function callClaude(r){
   if(r.source==='qr'){
     t+=`這張電子發票的 QR Code 已解出（品名與金額以此為準，保持原順序）：\n發票號碼：${r.invNo}\n賣方統編：${r.sellerId||''}\n日期：${r.date}\n總額：${r.total}\n品項：\n${r.items.map(i=>`- ${i.name} ×${i.qty} = ${i.amount}`).join('\n')}\n`;
     if(r.needsImage)t+='QR Code 裡沒有明細，或明細不完整、與總額不符。請從附上的圖片（可能是紙本發票、手機雲端發票 App 的截圖或發票明細截圖）補齊所有品項，並讀出商店名稱。如果圖片上完全沒有明細（例如只有 QR Code），就建立一個品項：品名用「商店名稱＋消費」，看不出商店就用「發票消費」，金額等於總額，類別依商店類型判斷。\n';
-  }else t+='附上的圖片可能是紙本收據、發票，或手機上的雲端發票／電子發票截圖（例如財政部統一發票兌獎 App、超商或電商 App 的消費明細）。請讀出：商店名稱、日期（民國年請換成西元）、每個品項的中文品名、數量、小計金額，以及實付總額。品名照抄收據上的中文。\n';
+  }else t+='附上的圖片不一定是發票：可能是紙本收據、發票、手機上的雲端發票明細截圖（例如財政部統一發票兌獎 App 的「發票明細」頁），也可能只是任何列出商品名稱和金額的畫面（購物車、訂單明細、外送或電商 App、價目表、手寫清單等）。只要看得到商品和金額就照樣記帳。若畫面上有發票號碼（兩個英文字母＋8 碼數字，例如 AB12345678），請放在 invNo。日期請用消費日期，若畫面只有發票期別（例如 115年11-12月）而沒有日期，date 給空字串。商店名稱優先用招牌或品牌名，沒有就用公司名稱。請讀出：商店名稱、日期（民國年請換成西元）、每個品項的中文品名、數量、小計金額，以及實付總額。品名照抄收據上的中文。\n';
   t+=`接著依品名判斷每個品項的類別。優先使用現有類別；都不合適時，取一個簡短的新類別名稱（2–5 個中文字）並把 new_category 設為 true。截圖若有多張發票，只讀最主要（最完整）的那一張，並在 note 提醒。圖片看不清楚或不是收據時，items 給空陣列並在 note 說明。
 只回覆一個 JSON 物件，不要其他文字，格式：
-{"store":"商店名稱或空字串","date":"YYYY-MM-DD 或空字串","total":數字或null,"items":[{"name":"品名","qty":1,"amount":小計,"category":"類別","new_category":false}],"note":"需要提醒的事或空字串"}`;
+{"store":"商店名稱或空字串","invNo":"發票號碼或空字串","date":"YYYY-MM-DD 或空字串","total":數字或null,"items":[{"name":"品名","qty":1,"amount":小計,"category":"類別","new_category":false}],"note":"需要提醒的事或空字串"}`;
   const content=[];
   if(withImg&&r.image)content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:r.image.split(',')[1]}});
   content.push({type:'text',text:t});
@@ -288,6 +288,8 @@ function applyAI(r,out){
     if(out.total!=null&&r.total==null)r.total=Math.round(out.total);
   }
   if(out.store)r.store=out.store;
+  const inv=String(out.invNo||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  if(!r.invNo&&/^[A-Z]{2}\d{8}$/.test(inv)){r.invNo=inv;if(S.receipts.some(x=>x.id!==r.id&&x.invNo===inv))out.note=`這張發票 ${inv} 好像已經記過了，確認一下是否重複。`+(out.note?' '+out.note:'')}
   if(!r.date)r.date=ymd(new Date(r.createdAt));
   r.items.forEach(it=>{if(S.rules[it.name])it.category=S.rules[it.name]});
   r.note=out.note||'';r.status='review';
