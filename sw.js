@@ -1,4 +1,4 @@
-const V='invoice-v9';
+const V='invoice-v10';
 const FILES=['./','index.html','jsQR.js','qrworker.js','zxing-reader.js','zxing_reader.wasm','manifest.webmanifest','icon-192.png','icon-512.png','apple-touch-icon.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(FILES)));self.skipWaiting()});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==V).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});

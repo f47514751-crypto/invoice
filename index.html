@@ -31,6 +31,12 @@ button,input,select{font:inherit;color:inherit}
 header{position:sticky;top:0;z-index:5;background:var(--bg);border-top:6px solid var(--acc);padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--line)}
 header h1{font-size:20px;margin:0;font-weight:900}
 #net{font-size:13px;color:var(--mute)}
+#helpBtn{width:36px;height:36px;border-radius:50%;border:2px solid var(--acc);background:var(--card);color:var(--acc);font-weight:900;font-size:17px;cursor:pointer}
+.help details{background:var(--card);border-radius:14px;margin-top:10px;padding:0 16px}
+.help summary{font-weight:800;font-size:16px;padding:14px 0;cursor:pointer;list-style:none;display:flex;justify-content:space-between;gap:10px}
+.help summary::after{content:'＋';color:var(--acc)}.help details[open] summary::after{content:'－'}
+.help summary::-webkit-details-marker{display:none}
+.help details>div{padding:0 0 14px;font-size:15px;line-height:1.75}.help ul,.help ol{padding-left:20px;margin:6px 0}.help li{margin:4px 0}.help p{margin:8px 0}
 #net.busy{color:var(--red);font-weight:700}
 main{max-width:720px;margin:0 auto;padding:0 16px calc(96px + env(safe-area-inset-bottom))}
 nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:5}
@@ -43,7 +49,7 @@ nav .scan span{display:inline-flex;align-items:center;justify-content:center;wid
 nav .scan svg{margin:0;color:#fff}
 .badge{position:absolute;top:4px;left:56%;background:var(--red);color:#fff;border-radius:9px;font-size:11px;padding:0 6px;min-width:18px;font-weight:700}
 </style>
-<header><h1>發票記帳</h1><span id="net"></span></header>
+<header><h1>發票記帳</h1><span style="display:flex;align-items:center;gap:10px"><span id="net"></span><button id="helpBtn" aria-label="使用說明">?</button></span></header>
 <main id="view"></main>
 <nav id="nav">
   <button data-v="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9H3z"/></svg>總覽</button>
@@ -133,7 +139,7 @@ table{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}td{padd
 {
 'use strict';
 /* ===== 工具 ===== */
-const APP_VER='2026-12-13 類別明細版';
+const APP_VER='2026-12-13 使用說明版';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>Math.round(n||0).toLocaleString('zh-TW');
@@ -338,6 +344,129 @@ async function processQueue(){
   render();
 }
 
+/* ===== 使用說明 ===== */
+const HELP=[
+['第一次使用（先做這 3 件事）',`
+<ol>
+<li><b>裝到手機主畫面</b>：iPhone 用 Safari 打開網址 → 分享 → 「加入主畫面」；Android 用 Chrome 打開 → 右上選單 → 「安裝應用程式」。之後從主畫面圖示開啟，用起來就像一般 App，沒網路也能開。</li>
+<li><b>填 Claude API 金鑰</b>：到 platform.claude.com 登入 → API keys → Create key，複製 sk-ant- 開頭的金鑰，貼到「設定 → Claude AI → API 金鑰」並儲存。沒填金鑰也能記帳，但拍照後 AI 不會自動讀品名和分類。API 要先在 Console 的 Billing 儲值。</li>
+<li><b>設定每月預算</b>（可不設）：「設定 → 預算與提醒」。設了之後首頁會顯示還剩多少、每天可以花多少。</li>
+</ol>`],
+['記一筆：拍照、截圖、手動',`
+<p>按下方中間的綠色 <b>＋</b>，有三種方式：</p>
+<ul>
+<li><b>拍發票 / 收據</b>：直接開相機拍。</li>
+<li><b>上傳截圖 / 從相簿選</b>：可以一次選很多張。財政部兌獎 App 的發票明細、超商或電商 App 的訂單、購物車、外送明細，只要畫面上有商品和金額都能用。</li>
+<li><b>手動輸入</b>：現金或沒有收據時用，自己填商店、日期、品名、金額。</li>
+</ul>
+<p>選完照片後上方會出現「正在處理第 N 張」，處理完自動跳到「待確認」。</p>
+<p><b>電子發票怎麼拍最準</b></p>
+<ul>
+<li>左右兩個 QR Code 都要<b>完整</b>入鏡，四周留一點白邊，盡量拍正。</li>
+<li>左邊那個存著發票號碼、日期、金額和品項；被切到一角就讀不出來，只能改由 AI 看圖。</li>
+<li>讀到 QR Code 時，品名和金額直接取自 QR Code，一定準。</li>
+</ul>
+<p><b>沒網路時</b>：照樣可以拍，照片會先排隊，連上網路後自動交給 AI 判讀。</p>`],
+['待確認：核對後歸類',`
+<p>AI 讀完的每一張都會出現在「待確認」，下方圖示的紅色數字是待確認張數。</p>
+<ul>
+<li>可以修改商店、日期、每個品項的名稱、金額、類別。</li>
+<li><b>＋品項</b>：補漏掉的品項。</li>
+<li><b>確認歸類</b>：確認這一張。有好幾張時可以按最下面的 <b>全部確認</b>。</li>
+<li>App 會記住你確認過的分類，同樣的品名下次會自動歸到同一類，越用越準。</li>
+</ul>
+<p><b>卡片上可能出現的提醒</b></p>
+<ul>
+<li><b>AI 建議新類別</b>：現有類別都不合適，確認後會自動建立。</li>
+<li><b>只讀到右邊的 QR Code</b>：左邊沒拍完整，金額和品項由 AI 判讀，請核對。</li>
+<li><b>沒讀到 QR Code</b>：金額和品項由 AI 判讀，請核對。</li>
+<li><b>可能跟已記的重複</b>：點「看比對」到重複檢查頁處理。</li>
+<li><b>品項合計和發票總額不同</b>：金額旁會標紅，通常是漏了品項或有折扣。</li>
+<li><b>AI 判斷失敗</b>：可以按「重試」，或刪除後重拍。</li>
+</ul>`],
+['看大圖',`
+<ul>
+<li>任何地方的縮圖（待確認卡片、最近紀錄、明細、重複檢查、對獎）點一下就會打開<b>原始檔</b>，不壓縮。</li>
+<li>兩指縮放、點兩下放大，也可以用上方的 ＋ / − / 符合。按 ✕ 關閉。</li>
+<li>2026/12/12 以前拍的只存了縮圖，點開只看得到縮圖。</li>
+</ul>`],
+['首頁總覽',`
+<ul>
+<li><b>本月花費</b>：大數字是本月到今天的總額，下面是跟上月同期比較。</li>
+<li><b>預算條</b>：綠色是已花比例，紅色細線是「今天」在這個月的位置。綠色超過紅線代表花得比預定快。</li>
+<li><b>今天／本月／今年</b>：各自跟昨天、上月同期、去年同期比較，▲ 紅色是多花，▼ 是少花。</li>
+<li><b>提醒</b>：花費比同期多或少超過設定的 %、某類別突然變多、照目前速度月底會超出預算等。</li>
+<li><b>本月花在哪</b>：圓餅圖和各類別金額。<b>點類別名稱</b>可以看那一類的所有明細。</li>
+<li><b>最近紀錄</b>：最近 6 筆，點一下可以修改。</li>
+<li>有中獎發票、待確認或可能重複時，最上面會有提醒。</li>
+</ul>`],
+['報表與類別明細',`
+<ul>
+<li>上方切換 <b>日／月／年</b>，左右箭頭換到前後一期。</li>
+<li><b>每日花費</b>（月報）：紅色長條是超過當月日平均兩倍的日子。</li>
+<li><b>每月比較</b>（年報）：深綠是今年、淺綠是去年，下面有每月金額和增減。</li>
+<li><b>各類占比</b>：圓餅圖。</li>
+<li><b>各類別</b>：每一類的金額、占比和跟上期比較。<b>點任一類別</b>，下方明細就只列那一類的品項和合計；按「✕ 看全部」取消。</li>
+<li><b>明細搜尋</b>：輸入品名、商店或類別篩選，會顯示筆數和合計。</li>
+<li><b>匯出 CSV</b>：匯出這段期間的明細，Excel 可以直接開。</li>
+</ul>`],
+['自動對獎',`
+<ul>
+<li>每逢單數月 25 日開獎後，App 會自動取得最新的<b>特別獎、特獎、頭獎</b>號碼，對你記過、有發票號碼的發票（紙本和雲端都對）。</li>
+<li>有中獎時首頁會顯示「恭喜！」，明細上會有綠色標籤（例如「六獎 200」）。</li>
+<li>「設定 → 對獎 → 看對獎結果」：列出中獎發票、獎別、金額、領獎期間，以及每期的中獎號碼和你這期中了幾張。</li>
+<li>沒有發票號碼的紀錄（收據、手動記帳、沒讀到號碼）無法對獎。</li>
+<li><b>不包含雲端發票專屬獎</b>（100 萬、2000、800、500 元）。手機條碼的雲端發票中獎時，財政部會主動通知你。</li>
+<li>紙本發票中獎要帶收執聯去兌領，記得留著；中四獎以上會先扣 20% 所得稅。</li>
+</ul>`],
+['重複檢查',`
+<ul>
+<li><b>匯入時自動略過</b>：同一個圖片檔選兩次、QR Code 讀到已經記過的發票號碼。</li>
+<li><b>AI 判讀後比對</b>：發票號碼相同、同一個圖片檔（確定重複）；圖片幾乎一樣、同一天同金額同商店或同品項（可能重複）。</li>
+<li>在「待確認」右上、首頁提醒或「設定 → 重複檢查」進入。每組可以：<b>只留最早那筆</b>、<b>刪除這筆</b>，或按 <b>不是重複</b>（之後不再提醒）。</li>
+<li>刪錯了，下方會出現「復原」，5 秒內按就能救回。</li>
+</ul>`],
+['類別管理',`
+<ul>
+<li>預設 12 個類別，<b>沒有數量上限</b>。</li>
+<li>新增：「設定 → 類別 → ＋ 新增類別」，或在待確認時類別選單選「＋ 新增類別…」。</li>
+<li>改名：在設定點一下類別。以前的紀錄和學到的分類習慣會一起改。</li>
+<li>刪除：改名時把名字清空，該類的品項會移到「其他」。</li>
+<li>圓餅圖最多畫 8 塊，較小的類別會合併成「其他（合併）」，列表仍會分開顯示。</li>
+</ul>`],
+['設定裡的其他項目',`
+<ul>
+<li><b>提醒門檻</b>：花費增減超過幾 % 才提醒，預設 30%。</li>
+<li><b>模型</b>：預設 claude-sonnet-5-5。想省錢可以改成 claude-haiku-5-5，便宜約 20 倍，讀照片準確度可能稍低。</li>
+<li><b>發票照片</b>：看 App 用了多少空間；可以刪掉幾個月前的大圖，帳目和縮圖會保留。</li>
+<li><b>備份</b>：匯出備份檔（含帳目、類別、學到的分類；不含照片和 API 金鑰）。換手機時在新手機「從備份還原」。</li>
+<li>最下面是版本號，用來確認有沒有更新到最新版。</li>
+</ul>`],
+['資料存在哪裡、會不會不見',`
+<ul>
+<li>所有帳目和照片<b>只存在這支手機</b>，不會上傳到任何地方。API 金鑰也只存在手機裡，只會送給 Claude 讀發票。</li>
+<li>如果你在手機設定裡「清除 Safari／瀏覽器的網站資料」、刪掉主畫面上的 App，或換手機，資料就會不見。</li>
+<li><b>建議每個月匯出一次備份</b>，存到雲端硬碟或傳給自己。</li>
+</ul>`],
+['大概要花多少錢',`
+<ul>
+<li>App 本身免費，只有 AI 判讀會用到你的 Claude API 額度。</li>
+<li>以每天 30 筆估算：Sonnet 一個月約 5～8 美元；Haiku 約 0.2～0.4 美元。</li>
+<li>讀到 QR Code 的電子發票不用傳照片，比較省；品名全部都學過的電子發票完全不呼叫 AI。</li>
+</ul>`],
+['常見問題',`
+<p><b>更新後沒看到新功能？</b><br>把 App 完全關掉（從多工畫面滑掉）再打開，必要時多試一次。到「設定」最下面看版本號。</p>
+<p><b>選完照片沒反應？</b><br>上方應該會出現處理進度。如果都沒有，關掉 App 重開再試；一直不行就告訴開發者。</p>
+<p><b>QR Code 讀不到？</b><br>確認左右兩個都完整入鏡、沒被手指或邊緣切到、不要太斜或反光。真的讀不到時 AI 會改看圖片。</p>
+<p><b>金額或品名讀錯？</b><br>在待確認直接修改再確認。照片越清楚越準；長截圖的小字比較難讀。</p>
+<p><b>AI 判斷失敗？</b><br>常見原因：沒填或填錯 API 金鑰、API 額度用完、網路不穩、太頻繁。看卡片上的錯誤說明，處理後按「重試」。</p>
+<p><b>為什麼這張沒對獎？</b><br>只有讀到發票號碼的才會對獎；還沒開獎的期別會在開獎後自動對。</p>`],
+];
+function vHelp(){
+  $('#view').innerHTML=`<h2 style="font-size:24px;margin:18px 0 4px">使用說明</h2><div class="mute">點標題展開。版本 ${esc(APP_VER)}</div>
+  <div class="help">${HELP.map(([t,b],i)=>`<details ${i===0?'open':''}><summary>${t}</summary><div>${b}</div></details>`).join('')}</div>`;
+}
+
 /* ===== 對獎（統一發票特別獎～六獎） ===== */
 let WIN=null;
 async function loadWinning(){
@@ -474,7 +603,7 @@ function go(v){S.view=v;render();window.scrollTo(0,0)}
 function render(){
   updateStatus();
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.view));
-  ({home:vHome,scan:vScan,review:vReview,report:vReport,setup:vSettings,audit:vAudit,prize:vPrize})[S.view]();
+  ({home:vHome,scan:vScan,review:vReview,report:vReport,setup:vSettings,audit:vAudit,prize:vPrize,help:vHelp})[S.view]();
 }
 function vHome(){
   const P=periods(),al=buildAlerts(P),n=new Date(),[m,pm]=P.month,B=+S.settings.budget||0;
@@ -495,7 +624,7 @@ function vHome(){
   h+=`<sec><h2>提醒</h2>${al.length?al.map(x=>`<div class="alert ${x.w?'':'ok'}">${esc(x.t)}</div>`).join(''):'<div class="mute">目前沒有異常，花費跟平常差不多。</div>'}</sec>`;
   if(Object.keys(m.byCat).length)h+=`<sec><h2>本月花在哪</h2>${pieHTML(m.byCat,'本月')}</sec>`;
   const rec=doneR().sort((a,b)=>b.date.localeCompare(a.date)||b.createdAt-a.createdAt).slice(0,6);
-  h+=`<sec><div class="row"><h2>最近紀錄</h2><a href="#" data-go="report" class="mute">全部 →</a></div>${rec.length?rec.map(rowHTML).join(''):'<div class="mute">還沒有紀錄。按下方紅色 ＋ 拍發票或手動記一筆。</div>'}</sec>`;
+  h+=`<sec><div class="row"><h2>最近紀錄</h2><a href="#" data-go="report" class="mute">全部 →</a></div>${rec.length?rec.map(rowHTML).join(''):'<div class="mute">還沒有紀錄。按下方綠色 ＋ 拍發票或手動記一筆。第一次使用請先看 <a href="#" data-go="help" style="color:var(--acc);font-weight:700">使用說明</a>。</div>'}</sec>`;
   $('#view').innerHTML=h;
 }
 const PIE=['#4fae76','#f2a96b','#7fb8e6','#e88fa0','#b49ae0','#f2cf63','#63c3bb','#d99a7a','#9fc46a','#8fa6b8','#e6a8d2','#c9b48a'];
@@ -657,7 +786,7 @@ function exportCSV(from,to){
 /* ===== 設定 ===== */
 function vSettings(){
   const st=S.settings;
-  $('#view').innerHTML=`<h2 style="font-size:24px;margin:18px 0 0">設定</h2>
+  $('#view').innerHTML=`<div class="row"><h2 style="font-size:24px;margin:18px 0 0">設定</h2><button class="btn sm sec" data-go="help" style="margin-top:16px">使用說明</button></div>
   <sec><h2>預算與提醒</h2>
   <label class="f" for="sBud">每月預算（0＝不設定）</label><input id="sBud" type="number" inputmode="numeric" value="${esc(st.budget||0)}">
   <label class="f" for="sPct">花費增減超過幾 % 就提醒</label><input id="sPct" type="number" inputmode="numeric" value="${esc(st.alertPct)}">
@@ -713,6 +842,7 @@ async function restore(file){
 }
 
 /* ===== 事件 ===== */
+$('#helpBtn').onclick=()=>go('help');
 $('#nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b)go(b.dataset.v)});
 $('#view').addEventListener('click',async e=>{
   const im=e.target.closest('[data-img]');if(im){e.stopPropagation();return openViewer(im.dataset.img)}
@@ -741,9 +871,9 @@ addEventListener('online',()=>{updateStatus();processQueue()});
 addEventListener('offline',updateStatus);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.view!=='review'){render();processQueue()}});
 setInterval(processQueue,60000);
-if('serviceWorker' in navigator){let re=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(re)return;re=true;location.reload()});navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{})}
+if('serviceWorker' in navigator){let re=!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(re)return;re=true;location.reload()});navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{})}
 render();
-load().then(async()=>{render();await loadWinning();render();processQueue()}).catch(e=>{$('#view').innerHTML='<div class="alert">無法開啟資料庫：'+esc(e.message)+'</div>'});
+load().then(async()=>{let first=false;try{first=!S.receipts.length&&!localStorage.getItem('helpSeen');localStorage.setItem('helpSeen','1')}catch(e){}if(first)S.view='help';render();await loadWinning();render();processQueue()}).catch(e=>{$('#view').innerHTML='<div class="alert">無法開啟資料庫：'+esc(e.message)+'</div>'});
 }
 </script>
 </body>
