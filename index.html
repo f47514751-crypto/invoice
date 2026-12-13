@@ -133,7 +133,7 @@ table{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}td{padd
 {
 'use strict';
 /* ===== 工具 ===== */
-const APP_VER='2026-12-13 自動對獎版';
+const APP_VER='2026-12-13 類別明細版';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>Math.round(n||0).toLocaleString('zh-TW');
@@ -150,7 +150,7 @@ const DEFAULT_CATS=['餐飲','食品雜貨','飲料','零食','日用品','交�
 let ldb=null;
 function openLocal(){return new Promise(res=>{try{const r=indexedDB.open('invoice-local',3);r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains('q'))d.createObjectStore('q',{keyPath:'id'});if(!d.objectStoreNames.contains('meta'))d.createObjectStore('meta');if(!d.objectStoreNames.contains('img'))d.createObjectStore('img')};r.onsuccess=()=>{ldb=r.result;res()};r.onerror=()=>res()}catch(e){res()}})}
 function ltx(store,mode,fn){return new Promise(res=>{if(!ldb)return res(null);try{const t=ldb.transaction(store,mode);const q=fn(t.objectStore(store));t.oncomplete=()=>res(q&&q.result);t.onerror=()=>res(null)}catch(e){res(null)}})}
-const S={cats:DEFAULT_CATS.slice(),rules:{},settings:{alertPct:30,budget:0,apiKey:'',model:'claude-sonnet-5-5'},receipts:[],view:'home',rep:{mode:'month',anchor:new Date(),q:''},busy:false,ready:false};
+const S={cats:DEFAULT_CATS.slice(),rules:{},settings:{alertPct:30,budget:0,apiKey:'',model:'claude-sonnet-5-5'},receipts:[],view:'home',rep:{mode:'month',anchor:new Date(),q:'',cat:''},busy:false,ready:false};
 window.S=S;
 async function load(){
   await openLocal();
@@ -507,7 +507,7 @@ function pieHTML(byCat,center){
   const segs=ent.map(([c,v],i)=>{const len=v/tot*C;const el=`<circle r="${r}" cx="100" cy="100" fill="none" stroke="${PIE[i%PIE.length]}" stroke-width="38" stroke-dasharray="${len} ${C-len}" stroke-dashoffset="${-off}" transform="rotate(-90 100 100)"><title>${esc(c)} ${(v/tot*100).toFixed(1)}%</title></circle>`;off+=len;return el}).join('');
   const lbls=ent.map(([c,v],i)=>{const p=v/tot;if(p<.06)return'';const mid=(ent.slice(0,i).reduce((a,[,x])=>a+x,0)+v/2)/tot*2*Math.PI-Math.PI/2;return`<text x="${100+r*Math.cos(mid)}" y="${100+r*Math.sin(mid)+4}" text-anchor="middle" font-size="12" font-weight="800" fill="#fff">${Math.round(p*100)}%</text>`}).join('');
   return`<div class="pie"><svg viewBox="0 0 200 200" role="img" aria-label="各類別占比圓餅圖">${segs}${lbls}<text x="100" y="96" text-anchor="middle" font-size="12" fill="var(--mute)">${esc(center||'合計')}</text><text x="100" y="116" text-anchor="middle" font-size="18" font-weight="800" fill="var(--ink)">${money(tot)}</text></svg>
-  <ul>${ent.map(([c,v],i)=>`<li><i style="background:${PIE[i%PIE.length]}"></i><span>${esc(c)}</span><b class="num">${money(v)}</b><span class="p">${(v/tot*100).toFixed(1)}%</span></li>`).join('')}</ul></div>`;
+  <ul>${ent.map(([c,v],i)=>`<li ${c==='其他（合併）'?'':`data-cv="${esc(c)}" style="cursor:pointer"`}><i style="background:${PIE[i%PIE.length]}"></i><span>${esc(c)} <span class="mute" style="font-size:12px">›</span></span><b class="num">${money(v)}</b><span class="p">${(v/tot*100).toFixed(1)}%</span></li>`).join('')}</ul></div>`;
 }
 async function openViewer(id){
   const r=S.receipts.find(x=>x.id===id);let blob=await getImg(id),url;
@@ -623,18 +623,22 @@ function vReport(){
   const cats=[...new Set([...Object.keys(cur.byCat),...Object.keys(prev.byCat)])].sort((x,y)=>(cur.byCat[y]||0)-(cur.byCat[x]||0));
   const mx=Math.max(1,...cats.map(c=>cur.byCat[c]||0));
   h+=`<sec><h2>各類占比</h2>${pieHTML(cur.byCat,"合計")}</sec>`;
-  h+=`<sec><h2>各類別（vs ${prevLabel}）</h2>${cats.length?cats.map(c=>{const x=cur.byCat[c]||0,y=prev.byCat[c]||0;return`<div class="cat"><div class="row"><span>${esc(c)} <span class="mute">${cur.t?(x/cur.t*100).toFixed(0)+'%':''}</span></span><span><b class="num">${money(x)}</b>　${diffSpan(x,y)}</span></div><div class="cbar"><i style="width:${x/mx*100}%"></i></div></div>`}).join(''):'<div class="mute">這段期間沒有資料</div>'}</sec>`;
-  h+=`<sec><h2>明細</h2><input id="q" type="search" placeholder="搜尋品名、商店或類別" value="${esc(R.q)}"><div id="list"></div></sec>
+  h+=`<sec><h2>各類別（vs ${prevLabel}）<span class="mute" style="font-weight:400;font-size:13px">　點類別看明細</span></h2>${cats.length?cats.map(c=>{const x=cur.byCat[c]||0,y=prev.byCat[c]||0;return`<div class="cat" data-cv="${esc(c)}" style="cursor:pointer;${R.cat===c?'background:var(--acc2);margin:0 -10px;padding:9px 10px;border-radius:10px':''}"><div class="row"><span>${esc(c)} <span class="mute">${cur.t?(x/cur.t*100).toFixed(0)+'%':''} ›</span></span><span><b class="num">${money(x)}</b>　${diffSpan(x,y)}</span></div><div class="cbar"><i style="width:${x/mx*100}%"></i></div></div>`}).join(''):'<div class="mute">這段期間沒有資料</div>'}</sec>`;
+  h+=`<sec id="detail"><h2>明細</h2>${R.cat?`<div class="row" style="margin-bottom:8px;justify-content:flex-start"><span class="chip" style="border-color:var(--acc);font-weight:700">只看：${esc(R.cat)}</span><button class="btn sm ghost" data-cv="">✕ 看全部</button></div>`:''}<input id="q" type="search" placeholder="搜尋品名、商店或類別" value="${esc(R.q)}"><div id="list"></div></sec>
   <button class="btn sec full" data-csv="${from}|${to}">匯出這段期間 CSV（Excel 可開）</button>`;
   $('#view').innerHTML=h;
   drawList(from,to);
   $('#q').oninput=e=>{R.q=e.target.value;drawList(from,to)};
 }
 function drawList(from,to){
-  const q=S.rep.q.trim().toLowerCase();
-  const rs=doneR().filter(r=>r.date>=from&&r.date<=to).filter(r=>!q||[r.store,...r.items.map(i=>i.name+' '+i.category)].join(' ').toLowerCase().includes(q)).sort((x,y)=>y.date.localeCompare(x.date));
-  const shown=rs.slice(0,200);
-  $('#list').innerHTML=(shown.length?shown.map(rowHTML).join(''):'<div class="mute" style="padding:10px 0">沒有符合的紀錄</div>')+(rs.length>200?`<div class="mute">只顯示前 200 筆，請縮小範圍</div>`:'')+(q&&rs.length?`<div class="row" style="border-top:2px solid var(--ink);padding-top:8px"><span class="mute">${rs.length} 筆合計</span><b class="num">${money(rs.reduce((a,r)=>a+rSum(r),0))}</b></div>`:'');
+  const q=S.rep.q.trim().toLowerCase(),cat=S.rep.cat;
+  let rs=doneR().filter(r=>r.date>=from&&r.date<=to);
+  if(cat)rs=rs.filter(r=>r.items.some(i=>i.category===cat));
+  rs=rs.filter(r=>!q||[r.store,...r.items.map(i=>i.name+' '+i.category)].join(' ').toLowerCase().includes(q)).sort((x,y)=>y.date.localeCompare(x.date)||y.createdAt-x.createdAt);
+  const shown=rs.slice(0,300);
+  const row=cat?(r=>{const its=r.items.filter(i=>i.category===cat);return`<div class="recent" data-edit="${esc(r.id)}" style="cursor:pointer"><span class="d">${esc(r.date.slice(5).replace('-','/'))}${r.thumb?`<img class="mini" src="${esc(r.thumb)}" alt="看大圖" data-img="${esc(r.id)}">`:''}</span><span class="s">${its.map(i=>esc(i.name)+(i.qty>1?' ×'+i.qty:'')).join('、')}</span><b class="num">${money(its.reduce((a,i)=>a+i.amount,0))}</b><span class="c">${esc(r.store||'（未填商店）')}${r.items.length>its.length?`・同張還有 ${r.items.length-its.length} 項其他類別`:''}</span></div>`}):rowHTML;
+  const tot=cat?rs.reduce((a,r)=>a+r.items.filter(i=>i.category===cat).reduce((x,i)=>x+i.amount,0),0):rs.reduce((a,r)=>a+rSum(r),0);
+  $('#list').innerHTML=(shown.length?shown.map(row).join(''):'<div class="mute" style="padding:10px 0">沒有符合的紀錄</div>')+(rs.length>300?`<div class="mute">只顯示前 300 筆，請縮小範圍</div>`:'')+((q||cat)&&rs.length?`<div class="row" style="border-top:2px solid var(--acc);padding-top:8px"><span class="mute">${rs.length} 筆${cat?'「'+esc(cat)+'」':''}合計</span><b class="num">${money(tot)}</b></div>`:'');
 }
 function shiftRep(n){const a=new Date(S.rep.anchor);if(S.rep.mode==='day')a.setDate(a.getDate()+n);else if(S.rep.mode==='month'){a.setDate(1);a.setMonth(a.getMonth()+n)}else a.setFullYear(a.getFullYear()+n);S.rep.anchor=a;render()}
 async function editR(id){const r=S.receipts.find(x=>x.id===id);if(!r)return;r.status='review';await saveR(r);go('review')}
@@ -712,6 +716,7 @@ async function restore(file){
 $('#nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b)go(b.dataset.v)});
 $('#view').addEventListener('click',async e=>{
   const im=e.target.closest('[data-img]');if(im){e.stopPropagation();return openViewer(im.dataset.img)}
+  const cv=e.target.closest('[data-cv]');if(cv){const c=cv.dataset.cv;S.rep.cat=c||'';S.rep.q='';if(S.view!=='report'){S.rep.mode='month';S.rep.anchor=new Date()}go('report');if(c)setTimeout(()=>{const d=document.getElementById('detail');if(d)d.scrollIntoView({behavior:'smooth',block:'start'})},50);return}
   const t=e.target.closest('[data-keep],[data-notdup],[data-go],[data-act],[data-del],[data-add],[data-ok],[data-retry],[data-edit],[data-mode],[data-shift],[data-csv],[data-cat]');if(!t)return;
   const d=t.dataset;if(t.tagName==='A')e.preventDefault();
   if(d.go)return go(d.go);
