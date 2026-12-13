@@ -119,6 +119,8 @@ label.f{display:block;margin:12px 0 4px;font-size:14px;color:var(--mute)}
 .pie li i{width:12px;height:12px;border-radius:3px}
 .pie li b{font-size:16px}.pie li span.p{color:var(--mute);font-size:13px;width:3em;text-align:right}
 .chip{display:inline-flex;align-items:center;border:1px solid var(--acc);border-radius:16px;background:var(--card)!important;padding:6px 12px;margin:3px;font-size:14px;cursor:pointer;background:none;min-height:36px}
+.progress{position:fixed;left:12px;right:12px;top:calc(env(safe-area-inset-top) + 64px);z-index:25;background:var(--ink);color:#fff;padding:12px 16px;border-radius:14px;box-shadow:0 6px 20px rgba(0,0,0,.2)}
+.pbar{height:6px;background:rgba(255,255,255,.25);border-radius:3px;margin-top:8px;overflow:hidden}.pbar i{display:block;height:100%;background:#7ee2a2;transition:width .3s}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom));background:var(--ink);color:var(--bg);padding:10px 16px;font-size:14px;z-index:9;max-width:90%;text-align:center}
 .toast button{background:none;border:0;color:var(--red);font-weight:800;margin-left:10px;cursor:pointer}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:20;padding:20px}
@@ -131,7 +133,7 @@ table{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}td{padd
 {
 'use strict';
 /* ===== 工具 ===== */
-const APP_VER='2026-12-13 重複稽核版';
+const APP_VER='2026-12-13 順暢版';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>Math.round(n||0).toLocaleString('zh-TW');
@@ -160,13 +162,14 @@ async function load(){
   try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
 }
 async function saveR(r){
+  DUPV++;
   const i=S.receipts.findIndex(x=>x.id===r.id);if(i>=0)S.receipts[i]=r;else S.receipts.push(r);
   await ltx('q','readwrite',s=>s.put(JSON.parse(JSON.stringify(r))));
 }
-async function delR(id){S.receipts=S.receipts.filter(x=>x.id!==id);await ltx('q','readwrite',s=>s.delete(id));await ltx('img','readwrite',s=>s.delete(id))}
+async function delR(id){DUPV++;S.receipts=S.receipts.filter(x=>x.id!==id);await ltx('q','readwrite',s=>s.delete(id));await ltx('img','readwrite',s=>s.delete(id))}
 const putImg=(id,blob)=>ltx('img','readwrite',s=>s.put(blob,id));
 const getImg=id=>ltx('img','readonly',s=>s.get(id));
-async function saveMeta(){await ltx('meta','readwrite',s=>s.put(JSON.parse(JSON.stringify({cats:S.cats,rules:S.rules,settings:S.settings})),'meta'))}
+async function saveMeta(){DUPV++;await ltx('meta','readwrite',s=>s.put(JSON.parse(JSON.stringify({cats:S.cats,rules:S.rules,settings:S.settings})),'meta'))}
 
 function ask(msg,def='',input=true){return new Promise(res=>{const m=document.createElement('div');m.className='modal';m.innerHTML=`<div><div style="margin-bottom:12px;font-weight:700">${esc(msg)}</div>${input?`<input id="mIn" value="${esc(def)}">`:''}<div class="row" style="margin-top:14px"><button class="btn sec" id="mNo">取消</button><button class="btn" id="mOk">確定</button></div></div>`;document.body.appendChild(m);const inp=m.querySelector('#mIn');if(inp)inp.focus();m.querySelector('#mNo').onclick=()=>{m.remove();res(null)};m.querySelector('#mOk').onclick=()=>{const v=inp?inp.value:true;m.remove();res(v)}})}
 const askYes=msg=>ask(msg,'',false).then(v=>!!v);
@@ -203,6 +206,15 @@ function findQRs(c){
   }
   return out;
 }
+// 背景找 QR Code（不卡畫面）；不支援時才在前景找
+let QW=null,QN=0;const QP=new Map();
+function findQRsAsync(c){
+  try{
+    if(!QW){QW=new Worker('qrworker.js');QW.onmessage=e=>{const f=QP.get(e.data.id);if(f){QP.delete(e.data.id);f(e.data.out)}};QW.onerror=()=>{for(const f of QP.values())f(null);QP.clear();QW=null}}
+    const d=c.getContext('2d').getImageData(0,0,c.width,c.height),id=++QN;
+    return new Promise(res=>{const t=setTimeout(()=>{QP.delete(id);res([])},30000);QP.set(id,out=>{clearTimeout(t);res(out===null?findQRs(c):out)});QW.postMessage({id,W:c.width,H:c.height,buf:d.data.buffer},[d.data.buffer])});
+  }catch(e){return Promise.resolve(findQRs(c))}
+}
 const latin1=b=>String.fromCharCode(...b.slice(0,120));
 function decodeBytes(bytes,enc){const u8=new Uint8Array(bytes);if(enc==='0'){try{return new TextDecoder('big5').decode(u8)}catch(e){}}return new TextDecoder('utf-8').decode(u8)}
 const HEAD=/^([A-Z]{2}\d{8})(\d{7})(\d{4})([0-9A-Fa-f]{8})([0-9A-Fa-f]{8})(\d{8})(\d{8})/;
@@ -235,8 +247,11 @@ function dhash(img){const c=document.createElement('canvas');c.width=9;c.height=
 const hamm=(a,b)=>{let n=0;for(let i=0;i<a.length;i+=2){let x=parseInt(a.substr(i,2),16)^parseInt(b.substr(i,2),16);while(x){n+=x&1;x>>=1}}return n};
 async function handleFiles(files){
   if(!files||!files.length)return;
-  let n=0,skip=0;const seen=new Set();
+  let n=0,skip=0,i=0;const seen=new Set();
+  const pg=document.createElement('div');pg.className='progress';document.body.appendChild(pg);
+  const step=t=>{pg.innerHTML=`<b>${t}</b><div class="pbar"><i style="width:${i/files.length*100}%"></i></div>`};
   for(const f of files){
+    i++;step(`正在處理第 ${i} / ${files.length} 張…`);await new Promise(r=>setTimeout(r,30));
     try{
       const fp=await sha(f);
       if(fp&&(seen.has(fp)||S.receipts.some(x=>x.fp===fp))){skip++;continue}
@@ -244,7 +259,7 @@ async function handleFiles(files){
       const img=await loadImg(f);
       const ph=dhash(img);
       const big=toCanvas(img,2600);
-      const inv=invoiceFromQRs(findQRs(big));
+      const inv=invoiceFromQRs(await findQRsAsync(big));
       const photo=toCanvas(img,1568).toDataURL('image/jpeg',.85),thumb=toCanvas(img,240).toDataURL('image/jpeg',.7);
       // 保存原始檔（不壓縮），瀏覽器無法顯示的格式才轉成高畫質 JPEG
       const full=/^image\/(jpeg|png|webp|gif)$/.test(f.type)?f:await new Promise(res=>toCanvas(img,4000).toBlob(res,'image/jpeg',.92));
@@ -260,6 +275,7 @@ async function handleFiles(files){
       await saveR(r);n++;
     }catch(e){toast('處理照片失敗：'+e.message)}
   }
+  pg.remove();
   const sk=skip?`，略過重複 ${skip} 張`:'';
   if(n){toast((navigator.onLine?`已加入 ${n} 張${sk}，AI 判斷中…`:`已存 ${n} 張${sk}，連上網路後自動判斷`),4000);go('review');processQueue()}
   else if(skip)toast(`${skip} 張都已經記過了，沒有新增`,4000);
@@ -326,31 +342,32 @@ async function processQueue(){
 const rTotal=r=>r.total!=null&&r.total>0?r.total:rSum(r);
 const normStore=x=>String(x||'').replace(/股份有限公司|有限公司|公司|門市|分店|店|\s/g,'').toLowerCase();
 const pairKey=(a,b)=>a<b?a+'|'+b:b+'|'+a;
+// 重複比對結果暫存起來，只有資料變動時才重算（避免每次切畫面都重比一次）
+let DUPV=0,DUPC=null,DUPCV=-1;
+const popc=x=>{x=x-((x>>>1)&0x55555555);x=(x&0x33333333)+((x>>>2)&0x33333333);return(((x+(x>>>4))&0x0F0F0F0F)*0x01010101)>>>24};
 function dupPairs(){
-  const L=S.receipts.filter(r=>r.status!=='pending'&&r.status!=='error'),ok=new Set(S.settings.notDup||[]),out=[];
-  for(let i=0;i<L.length;i++)for(let j=i+1;j<L.length;j++){
-    const a=L[i],b=L[j];if(ok.has(pairKey(a.id,b.id)))continue;
-    let why='',sure=false;
-    if(a.invNo&&a.invNo===b.invNo){why=`發票號碼相同（${a.invNo}）`;sure=true}
-    else if(a.fp&&a.fp===b.fp){why='同一個圖片檔';sure=true}
-    else if(a.ph&&b.ph&&hamm(a.ph,b.ph)<=5){why='圖片幾乎一樣'}
-    else if(a.date&&a.date===b.date&&rTotal(a)>0&&rTotal(a)===rTotal(b)&&!(a.invNo&&b.invNo)){
-      const sa=normStore(a.store),sb=normStore(b.store);
-      const items=x=>x.items.map(i=>i.name).sort().join('|');
-      if(!sa||!sb||sa.includes(sb)||sb.includes(sa))why='同一天、同金額、同商店';
-      else if(items(a)&&items(a)===items(b))why='同一天、同金額、同品項';
-    }
-    if(why)out.push({a:a.id,b:b.id,why,sure});
-  }
-  return out;
+  if(DUPC&&DUPCV===DUPV)return DUPC;
+  const L=S.receipts.filter(r=>r.status!=='pending'&&r.status!=='error'),ok=new Set(S.settings.notDup||[]),M=new Map();
+  const put=(a,b,why,sure)=>{if(a.id===b.id)return;const k=pairKey(a.id,b.id);if(ok.has(k))return;const o=M.get(k);if(!o||(sure&&!o.sure))M.set(k,{a:a.id,b:b.id,why,sure})};
+  const bucket=(keyf,fn)=>{const g=new Map();for(const r of L){const k=keyf(r);if(!k)continue;(g.get(k)||g.set(k,[]).get(k)).push(r)}for(const arr of g.values())if(arr.length>1&&arr.length<60)for(let i=0;i<arr.length;i++)for(let j=i+1;j<arr.length;j++)fn(arr[i],arr[j])};
+  bucket(r=>r.invNo,(a,b)=>put(a,b,`發票號碼相同（${a.invNo}）`,true));
+  bucket(r=>r.fp,(a,b)=>put(a,b,'同一個圖片檔',true));
+  const items=x=>x.items.map(i=>i.name).sort().join('|');
+  bucket(r=>r.date&&rTotal(r)>0?r.date+'|'+rTotal(r):'',(a,b)=>{if(a.invNo&&b.invNo)return;const sa=normStore(a.store),sb=normStore(b.store);
+    if(!sa||!sb||sa.includes(sb)||sb.includes(sa))put(a,b,'同一天、同金額、同商店',false);else if(items(a)&&items(a)===items(b))put(a,b,'同一天、同金額、同品項',false)});
+  const P=L.filter(r=>r.ph&&r.ph.length===16).map(r=>[r,parseInt(r.ph.slice(0,8),16)|0,parseInt(r.ph.slice(8),16)|0]);
+  for(let i=0;i<P.length;i++){const[a,x1,y1]=P[i];for(let j=i+1;j<P.length;j++){const[b,x2,y2]=P[j];if(popc(x1^x2)+popc(y1^y2)<=5)put(a,b,'圖片幾乎一樣',false)}}
+  DUPC=[...M.values()];DUPCV=DUPV;return DUPC;
 }
 function dupGroups(){
-  const P=dupPairs(),par={};const f=x=>par[x]===undefined||par[x]===x?(par[x]=x):(par[x]=f(par[x]));
+  const P=dupPairs();if(DUPG&&DUPGV===DUPV)return DUPG;
+  const _=0,par={};const f=x=>par[x]===undefined||par[x]===x?(par[x]=x):(par[x]=f(par[x]));
   P.forEach(p=>{par[f(p.a)]=f(p.b)});
   const g={};P.forEach(p=>{const k=f(p.a);(g[k]=g[k]||{ids:new Set(),why:new Set(),sure:false,pairs:[]});g[k].ids.add(p.a);g[k].ids.add(p.b);g[k].why.add(p.why);g[k].sure=g[k].sure||p.sure;g[k].pairs.push(pairKey(p.a,p.b))});
-  return Object.values(g).sort((x,y)=>y.sure-x.sure);
+  DUPG=Object.values(g).sort((x,y)=>y.sure-x.sure);DUPGV=DUPV;return DUPG;
 }
 function dupOf(id){return dupPairs().filter(p=>p.a===id||p.b===id)}
+let DUPG=null,DUPGV=-1;
 function vAudit(){
   const G=dupGroups(),all=S.receipts.filter(r=>r.status==='done'||r.status==='review').length;
   let h=`<h2 style="font-size:24px;margin:18px 0 4px">重複檢查</h2><div class="mute">檢查了 ${all} 筆已歸類和待確認的紀錄：比對發票號碼、圖片檔、圖片長相，以及同一天同金額同商店。</div>`;
