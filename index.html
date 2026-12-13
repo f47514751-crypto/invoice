@@ -133,7 +133,7 @@ table{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}td{padd
 {
 'use strict';
 /* ===== 工具 ===== */
-const APP_VER='2026-12-13 順暢版';
+const APP_VER='2026-12-13 強化讀碼版';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>Math.round(n||0).toLocaleString('zh-TW');
@@ -259,12 +259,12 @@ async function handleFiles(files){
       const img=await loadImg(f);
       const ph=dhash(img);
       const big=toCanvas(img,2600);
-      const inv=invoiceFromQRs(await findQRsAsync(big));
+      const qrs=await findQRsAsync(big)||[];const inv=invoiceFromQRs(qrs);
       const photo=toCanvas(img,1568).toDataURL('image/jpeg',.85),thumb=toCanvas(img,240).toDataURL('image/jpeg',.7);
       // 保存原始檔（不壓縮），瀏覽器無法顯示的格式才轉成高畫質 JPEG
       const full=/^image\/(jpeg|png|webp|gif)$/.test(f.type)?f:await new Promise(res=>toCanvas(img,4000).toBlob(res,'image/jpeg',.92));
       URL.revokeObjectURL(img.src);
-      const r={id:uid(),createdAt:Date.now(),status:'pending',image:photo,thumb,hasImg:!!full,fp,ph,store:'',date:'',total:null,items:[],source:'photo'};
+      const r={id:uid(),createdAt:Date.now(),status:'pending',image:photo,thumb,hasImg:!!full,fp,ph,qr:inv?'ok':(qrs.length?'partial':'none'),store:'',date:'',total:null,items:[],source:'photo'};
       if(inv){
         if(S.receipts.some(x=>x.invNo===inv.invNo)){skip++;continue}
         const sum=inv.items.reduce((a,b)=>a+b.amount,0);
@@ -491,7 +491,7 @@ function vScan(){
   <button class="btn red full" data-act="cam" style="min-height:56px;font-size:17px">拍發票 / 收據</button>
   <button class="btn sec full" data-act="pic">上傳截圖 / 從相簿選（可多張）</button>
   <button class="btn ghost full" data-act="manual">手動輸入（現金、沒有收據）</button>
-  <div class="tip">・電子發票：讓左右兩個 QR Code 清楚入鏡，品名直接從 QR Code 讀出，最準。<br>・雲端發票、電商或超商 App 的明細：直接截圖上傳，AI 會讀出明細並分類。<br>・QR Code 裡沒有明細時，AI 會改看圖片；只有 QR Code 也能記下金額與日期。<br>・沒有 QR Code 的收據：拍清楚品名與金額，AI 會讀中文品名。<br>・沒網路也可以拍，連上網路後自動判斷。<br>・AI 判斷需要在「設定」填入你的 Claude API 金鑰。</div></sec>`;
+  <div class="tip">・電子發票：左右兩個 QR Code 都要完整入鏡，四周留一點白邊，盡量拍正。左邊那個存金額和品項，被切到一角就讀不出來。<br>・雲端發票、電商或超商 App 的明細：直接截圖上傳，AI 會讀出明細並分類。<br>・QR Code 裡沒有明細時，AI 會改看圖片；只有 QR Code 也能記下金額與日期。<br>・沒有 QR Code 的收據：拍清楚品名與金額，AI 會讀中文品名。<br>・沒網路也可以拍，連上網路後自動判斷。<br>・AI 判斷需要在「設定」填入你的 Claude API 金鑰。</div></sec>`;
 }
 async function manualNew(){
   const r={id:uid(),createdAt:Date.now(),status:'review',store:'',date:ymd(new Date()),total:null,items:[{name:'',qty:1,amount:0,category:S.cats[0]||'其他'}],source:'manual',thumb:''};
@@ -512,6 +512,8 @@ function vReview(){
       <input data-f="store" placeholder="商店名稱" value="${esc(r.store)}" style="margin-bottom:6px"><input data-f="date" type="date" value="${esc(r.date)}"></div></div>
       ${r.invNo?`<div class="mute" style="margin-top:6px">發票 ${esc(r.invNo)}${r.source==='qr'?'・QR Code 讀取':''}</div>`:''}
       ${dp.length?`<div class="alert" style="border-color:#d69e2e;background:#fffbea">可能跟已記的 ${dp.length} 筆重複（${esc([...new Set(dp.map(x=>x.why))].join('、'))}）<a href="#" data-go="audit">看比對 →</a></div>`:''}
+      ${r.source==='photo'&&r.qr==='partial'?`<div class="alert" style="border-color:#d69e2e;background:#fffbea">只讀到右邊的 QR Code，左邊（存金額和品項的那個）可能沒拍完整或被切到。金額和品項由 AI 從圖片判讀，請核對。</div>`:''}
+      ${r.source==='photo'&&r.qr==='none'?`<div class="alert ok">沒讀到 QR Code，金額和品項由 AI 從圖片判讀，請核對。若是電子發票，把左右兩個 QR Code 完整拍進去最準。</div>`:''}
       ${r.note?`<div class="alert">AI：${esc(r.note)}</div>`:''}
       <div style="margin-top:8px">${r.items.map((it,k)=>{const isNew=!S.cats.includes(it.category);return`<div class="item" data-k="${k}"><input data-f="name" placeholder="品名" value="${esc(it.name)}"><input data-f="amount" type="number" inputmode="decimal" value="${esc(it.amount)}">
         <select data-f="cat">${catOptions(it.category)}</select>${isNew?`<div class="mute" style="grid-column:1/3">「${esc(it.category)}」<span class="newtag">AI 建議新類別</span>確認後自動建立</div>`:''}</div>`}).join('')}</div>
