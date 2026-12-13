@@ -131,7 +131,7 @@ table{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}td{padd
 {
 'use strict';
 /* ===== 工具 ===== */
-const APP_VER='2026-12-12 原圖版';
+const APP_VER='2026-12-13 重複稽核版';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>Math.round(n||0).toLocaleString('zh-TW');
@@ -229,21 +229,29 @@ function invoiceFromQRs(qrs){
 }
 
 /* ===== 拍照 → 排隊 ===== */
+async function sha(file){try{const b=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}catch(e){return''}}
+// 圖片「長相」指紋：縮成 9×8 灰階比較相鄰亮度，同一張圖重新截圖或壓縮過也會很接近
+function dhash(img){const c=document.createElement('canvas');c.width=9;c.height=8;const g=c.getContext('2d');g.drawImage(img,0,0,9,8);const d=g.getImageData(0,0,9,8).data;let h='';for(let y=0;y<8;y++){let n=0;for(let x=0;x<8;x++){const i=(y*9+x)*4,j=i+4;n=n*2+((d[i]+d[i+1]+d[i+2])>(d[j]+d[j+1]+d[j+2])?1:0)}h+=n.toString(16).padStart(2,'0')}return h}
+const hamm=(a,b)=>{let n=0;for(let i=0;i<a.length;i+=2){let x=parseInt(a.substr(i,2),16)^parseInt(b.substr(i,2),16);while(x){n+=x&1;x>>=1}}return n};
 async function handleFiles(files){
   if(!files||!files.length)return;
-  let n=0;
+  let n=0,skip=0;const seen=new Set();
   for(const f of files){
     try{
+      const fp=await sha(f);
+      if(fp&&(seen.has(fp)||S.receipts.some(x=>x.fp===fp))){skip++;continue}
+      if(fp)seen.add(fp);
       const img=await loadImg(f);
+      const ph=dhash(img);
       const big=toCanvas(img,2600);
       const inv=invoiceFromQRs(findQRs(big));
       const photo=toCanvas(img,1568).toDataURL('image/jpeg',.85),thumb=toCanvas(img,240).toDataURL('image/jpeg',.7);
       // 保存原始檔（不壓縮），瀏覽器無法顯示的格式才轉成高畫質 JPEG
       const full=/^image\/(jpeg|png|webp|gif)$/.test(f.type)?f:await new Promise(res=>toCanvas(img,4000).toBlob(res,'image/jpeg',.92));
       URL.revokeObjectURL(img.src);
-      const r={id:uid(),createdAt:Date.now(),status:'pending',image:photo,thumb,hasImg:!!full,store:'',date:'',total:null,items:[],source:'photo'};
+      const r={id:uid(),createdAt:Date.now(),status:'pending',image:photo,thumb,hasImg:!!full,fp,ph,store:'',date:'',total:null,items:[],source:'photo'};
       if(inv){
-        if(S.receipts.some(x=>x.invNo===inv.invNo)){toast(`發票 ${inv.invNo} 已記錄過，略過`);continue}
+        if(S.receipts.some(x=>x.invNo===inv.invNo)){skip++;continue}
         const sum=inv.items.reduce((a,b)=>a+b.amount,0);
         Object.assign(r,{source:'qr',invNo:inv.invNo,sellerId:inv.sellerId,date:inv.date,total:inv.total,items:inv.items,needsImage:!inv.items.length||Math.abs(sum-inv.total)>1});
         if(!r.needsImage&&r.items.every(it=>S.rules[it.name])){r.items.forEach(it=>it.category=S.rules[it.name]);r.status='review'}
@@ -252,7 +260,9 @@ async function handleFiles(files){
       await saveR(r);n++;
     }catch(e){toast('處理照片失敗：'+e.message)}
   }
-  if(n){toast(navigator.onLine?`已加入 ${n} 張，AI 判斷中…`:`已存 ${n} 張，連上網路後自動判斷`);go('review');processQueue()}
+  const sk=skip?`，略過重複 ${skip} 張`:'';
+  if(n){toast((navigator.onLine?`已加入 ${n} 張${sk}，AI 判斷中…`:`已存 ${n} 張${sk}，連上網路後自動判斷`),4000);go('review');processQueue()}
+  else if(skip)toast(`${skip} 張都已經記過了，沒有新增`,4000);
 }
 
 /* ===== AI 判斷 ===== */
@@ -308,9 +318,57 @@ async function processQueue(){
     updateStatus();
   }
   S.busy=false;
-  if(ok)toast(`AI 判斷完成 ${ok} 張，請確認分類`);
+  if(ok){const d=dupGroups().length;toast(`AI 判斷完成 ${ok} 張，請確認分類`+(d?`。發現 ${d} 組可能重複，請看黃色提醒`:''),4500)}
   render();
 }
+
+/* ===== 重複稽核 ===== */
+const rTotal=r=>r.total!=null&&r.total>0?r.total:rSum(r);
+const normStore=x=>String(x||'').replace(/股份有限公司|有限公司|公司|門市|分店|店|\s/g,'').toLowerCase();
+const pairKey=(a,b)=>a<b?a+'|'+b:b+'|'+a;
+function dupPairs(){
+  const L=S.receipts.filter(r=>r.status!=='pending'&&r.status!=='error'),ok=new Set(S.settings.notDup||[]),out=[];
+  for(let i=0;i<L.length;i++)for(let j=i+1;j<L.length;j++){
+    const a=L[i],b=L[j];if(ok.has(pairKey(a.id,b.id)))continue;
+    let why='',sure=false;
+    if(a.invNo&&a.invNo===b.invNo){why=`發票號碼相同（${a.invNo}）`;sure=true}
+    else if(a.fp&&a.fp===b.fp){why='同一個圖片檔';sure=true}
+    else if(a.ph&&b.ph&&hamm(a.ph,b.ph)<=5){why='圖片幾乎一樣'}
+    else if(a.date&&a.date===b.date&&rTotal(a)>0&&rTotal(a)===rTotal(b)&&!(a.invNo&&b.invNo)){
+      const sa=normStore(a.store),sb=normStore(b.store);
+      const items=x=>x.items.map(i=>i.name).sort().join('|');
+      if(!sa||!sb||sa.includes(sb)||sb.includes(sa))why='同一天、同金額、同商店';
+      else if(items(a)&&items(a)===items(b))why='同一天、同金額、同品項';
+    }
+    if(why)out.push({a:a.id,b:b.id,why,sure});
+  }
+  return out;
+}
+function dupGroups(){
+  const P=dupPairs(),par={};const f=x=>par[x]===undefined||par[x]===x?(par[x]=x):(par[x]=f(par[x]));
+  P.forEach(p=>{par[f(p.a)]=f(p.b)});
+  const g={};P.forEach(p=>{const k=f(p.a);(g[k]=g[k]||{ids:new Set(),why:new Set(),sure:false,pairs:[]});g[k].ids.add(p.a);g[k].ids.add(p.b);g[k].why.add(p.why);g[k].sure=g[k].sure||p.sure;g[k].pairs.push(pairKey(p.a,p.b))});
+  return Object.values(g).sort((x,y)=>y.sure-x.sure);
+}
+function dupOf(id){return dupPairs().filter(p=>p.a===id||p.b===id)}
+function vAudit(){
+  const G=dupGroups(),all=S.receipts.filter(r=>r.status==='done'||r.status==='review').length;
+  let h=`<h2 style="font-size:24px;margin:18px 0 4px">重複檢查</h2><div class="mute">檢查了 ${all} 筆已歸類和待確認的紀錄：比對發票號碼、圖片檔、圖片長相，以及同一天同金額同商店。</div>`;
+  if(!G.length)h+=`<sec><div style="font-size:18px;font-weight:800;color:var(--acc)">沒有發現重複</div><div class="mute">可以放心。</div></sec>`;
+  G.forEach((g,gi)=>{
+    const rs=[...g.ids].map(id=>S.receipts.find(r=>r.id===id)).filter(Boolean).sort((a,b)=>a.createdAt-b.createdAt);
+    h+=`<div class="card"><div class="row"><b style="color:${g.sure?'var(--red)':'#b7791f'}">${g.sure?'確定重複':'可能重複'}</b><span class="mute">${[...g.why].map(esc).join('、')}</span></div>
+    ${rs.map((r,k)=>`<div class="recent" style="grid-template-columns:auto minmax(0,1fr) auto"><span class="d">${esc((r.date||'').slice(5).replace('-','/'))}${r.thumb?`<img class="mini" src="${esc(r.thumb)}" alt="看大圖" data-img="${esc(r.id)}">`:''}</span><span class="s">${esc(r.store||r.items[0]?.name||'（未填）')}<span class="mute" style="font-weight:400;display:block;font-size:12px">${r.invNo?esc(r.invNo)+'・':''}${k===0?'最早記的':'後來記的'}${r.status==='review'?'・待確認':''}</span></span><span style="text-align:right"><b class="num">${money(rTotal(r))}</b><br><button class="btn sm ghost" data-del="${esc(r.id)}">刪除這筆</button></span><span class="c">${r.items.map(i=>esc(i.name)).join('、')}</span></div>`).join('')}
+    <div class="row" style="margin-top:10px">${g.sure&&rs.length>1?`<button class="btn sec" data-keep="${gi}">只留最早那筆</button>`:'<span></span>'}<button class="btn ghost" data-notdup="${gi}">不是重複</button></div></div>`;
+  });
+  $('#view').innerHTML=h;S._G=G;
+}
+async function keepFirst(gi){
+  const g=S._G[gi];const rs=[...g.ids].map(id=>S.receipts.find(r=>r.id===id)).filter(Boolean).sort((a,b)=>(a.status==='done'?0:1)-(b.status==='done'?0:1)||a.createdAt-b.createdAt);
+  if(!await askYes(`刪除 ${rs.length-1} 筆重複，只留最早那筆？`))return;
+  for(const r of rs.slice(1))await delR(r.id);toast(`已刪除 ${rs.length-1} 筆重複`);render();
+}
+async function notDup(gi){const g=S._G[gi];S.settings.notDup=[...new Set([...(S.settings.notDup||[]),...g.pairs])];await saveMeta();toast('已標記為不是重複，之後不會再提醒');render()}
 
 /* ===== 統計 ===== */
 const doneR=()=>S.receipts.filter(r=>r.status==='done');
@@ -356,7 +414,7 @@ function go(v){S.view=v;render();window.scrollTo(0,0)}
 function render(){
   updateStatus();
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.view));
-  ({home:vHome,scan:vScan,review:vReview,report:vReport,setup:vSettings})[S.view]();
+  ({home:vHome,scan:vScan,review:vReview,report:vReport,setup:vSettings,audit:vAudit})[S.view]();
 }
 function vHome(){
   const P=periods(),al=buildAlerts(P),n=new Date(),[m,pm]=P.month,B=+S.settings.budget||0;
@@ -364,6 +422,7 @@ function vHome(){
   let h='';
   if(S.ready&&!S.settings.apiKey)h+=`<div class="alert">還沒設定 Claude API 金鑰，拍照可以存，但 AI 不會判斷。<a href="#" data-go="setup">去設定 →</a></div>`;
   if(rev)h+=`<div class="alert">有 ${rev} 張等你確認分類　<a href="#" data-go="review">去確認 →</a></div>`;
+  const dg=dupGroups();if(dg.length)h+=`<div class="alert" style="border-color:#d69e2e;background:#fffbea">發現 ${dg.length} 組可能重複的紀錄　<a href="#" data-go="audit">去檢查 →</a></div>`;
   if(pend)h+=`<div class="alert ok">${pend} 張照片等待 AI 判斷${!S.settings.apiKey?'（需先設定 API 金鑰）':navigator.onLine?'':'（連上網路後自動處理）'}</div>`;
   const pct=B?Math.min(100,m.t/B*100):0,dayPct=n.getDate()/lastDayOf(n.getFullYear(),n.getMonth())*100;
   h+=`<div class="hero"><div class="lbl">${n.getFullYear()} 年 ${n.getMonth()+1} 月花費</div><div class="big num"><small>NT$</small>${money(m.t)}</div>
@@ -425,16 +484,17 @@ function catOptions(sel){const list=S.cats.slice();if(sel&&!list.includes(sel))l
 function vReview(){
   const list=S.receipts.filter(r=>r.status==='review'||r.status==='error').sort((a,b)=>a.createdAt-b.createdAt);
   const pend=S.receipts.filter(r=>r.status==='pending');
-  let h=`<h2 style="font-size:24px;margin:18px 0 4px">待確認</h2>`;
+  let h=`<div class="row"><h2 style="font-size:24px;margin:18px 0 4px">待確認</h2><button class="btn sm sec" data-go="audit" style="margin-top:14px">重複檢查</button></div>`;
   if(pend.length)h+=`<div class="card"><div class="mute" style="margin-bottom:8px">待 AI 判斷的圖片${!S.settings.apiKey?'（需先到設定填 API 金鑰）':''}</div><div style="display:flex;gap:8px;flex-wrap:wrap">${pend.map(r=>`<img class="thumb" src="${esc(r.thumb)}" alt="看大圖" data-img="${esc(r.id)}">`).join('')}</div></div>`;
   if(pend.length)h+=`<div class="alert ok">${pend.length} 張排隊等 AI 判斷 ${navigator.onLine&&S.settings.apiKey?`<button class="btn sm sec" data-act="run">立即判斷</button>`:''}</div>`;
   if(!list.length)h+=`<div class="mute" style="padding:20px 0">目前沒有要確認的紀錄。</div>`;
   for(const r of list){
     if(r.status==='error'){h+=`<div class="card"><div class="row" style="justify-content:flex-start"><img class="thumb" src="${esc(r.thumb)}" alt="看大圖" data-img="${esc(r.id)}"><div><b>AI 判斷失敗</b><div class="mute">${esc(r.error)}</div></div></div><div class="row" style="margin-top:10px"><button class="btn sec" data-retry="${esc(r.id)}">重試</button><button class="btn ghost" data-del="${esc(r.id)}">刪除</button></div></div>`;continue}
-    const sum=rSum(r);
+    const sum=rSum(r),dp=dupOf(r.id);
     h+=`<div class="card" id="c_${esc(r.id)}"><div class="row" style="align-items:flex-start;justify-content:flex-start">${r.thumb?`<img class="thumb" src="${esc(r.thumb)}" alt="看大圖" data-img="${esc(r.id)}">`:''}<div style="flex:1">
       <input data-f="store" placeholder="商店名稱" value="${esc(r.store)}" style="margin-bottom:6px"><input data-f="date" type="date" value="${esc(r.date)}"></div></div>
-      ${r.invNo?`<div class="mute" style="margin-top:6px">發票 ${esc(r.invNo)}・QR Code 讀取</div>`:''}
+      ${r.invNo?`<div class="mute" style="margin-top:6px">發票 ${esc(r.invNo)}${r.source==='qr'?'・QR Code 讀取':''}</div>`:''}
+      ${dp.length?`<div class="alert" style="border-color:#d69e2e;background:#fffbea">可能跟已記的 ${dp.length} 筆重複（${esc([...new Set(dp.map(x=>x.why))].join('、'))}）<a href="#" data-go="audit">看比對 →</a></div>`:''}
       ${r.note?`<div class="alert">AI：${esc(r.note)}</div>`:''}
       <div style="margin-top:8px">${r.items.map((it,k)=>{const isNew=!S.cats.includes(it.category);return`<div class="item" data-k="${k}"><input data-f="name" placeholder="品名" value="${esc(it.name)}"><input data-f="amount" type="number" inputmode="decimal" value="${esc(it.amount)}">
         <select data-f="cat">${catOptions(it.category)}</select>${isNew?`<div class="mute" style="grid-column:1/3">「${esc(it.category)}」<span class="newtag">AI 建議新類別</span>確認後自動建立</div>`:''}</div>`}).join('')}</div>
@@ -541,6 +601,7 @@ function vSettings(){
   <div class="tip">金鑰到 console.anthropic.com 的 API Keys 建立。金鑰和所有記帳資料只存在這支手機，不會上傳到其他地方；換手機前請先「匯出備份」。</div></sec>
   <sec><h2>類別（點一下改名或刪除）</h2>${S.cats.map((c,i)=>`<button class="chip" data-cat="${i}">${esc(c)}</button>`).join('')}<div style="margin-top:10px"><button class="btn sec" data-act="addcat">＋ 新增類別</button></div>
   <div class="tip">已學會 ${Object.keys(S.rules).length} 個品名的分類，下次遇到會自動套用。</div></sec>
+  <sec><h2>重複檢查</h2><div class="mute">批次匯入後可以檢查有沒有記重複。</div><button class="btn sec" style="margin-top:10px" data-go="audit">開始檢查</button></sec>
   <sec><h2>發票照片</h2><div class="mute" id="usage">計算使用空間中…</div>
   <label class="f" for="sOld">刪除幾個月以前的照片（帳目會保留）</label><div class="row"><select id="sOld"><option value="3">3 個月</option><option value="6" selected>6 個月</option><option value="12">12 個月</option></select><button class="btn sec" data-act="clean" style="flex:none">刪除</button></div></sec>
   <sec><h2>備份</h2><div class="row" style="justify-content:flex-start"><button class="btn sec" data-act="backup">匯出備份</button><button class="btn ghost" data-act="restore">從備份還原</button></div><div class="tip">備份檔只含帳目和類別，不含照片。</div></sec>`;
@@ -585,9 +646,11 @@ async function restore(file){
 $('#nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b)go(b.dataset.v)});
 $('#view').addEventListener('click',async e=>{
   const im=e.target.closest('[data-img]');if(im){e.stopPropagation();return openViewer(im.dataset.img)}
-  const t=e.target.closest('[data-go],[data-act],[data-del],[data-add],[data-ok],[data-retry],[data-edit],[data-mode],[data-shift],[data-csv],[data-cat]');if(!t)return;
+  const t=e.target.closest('[data-keep],[data-notdup],[data-go],[data-act],[data-del],[data-add],[data-ok],[data-retry],[data-edit],[data-mode],[data-shift],[data-csv],[data-cat]');if(!t)return;
   const d=t.dataset;if(t.tagName==='A')e.preventDefault();
   if(d.go)return go(d.go);
+  if(d.keep!==undefined)return keepFirst(+d.keep);
+  if(d.notdup!==undefined)return notDup(+d.notdup);
   if(d.del)return removeR(d.del);
   if(d.ok)return confirmR(d.ok);
   if(d.edit)return editR(d.edit);
