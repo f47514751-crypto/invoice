@@ -139,7 +139,7 @@ table{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}td{padd
 {
 'use strict';
 /* ===== 工具 ===== */
-const APP_VER='2026-12-13 使用說明版';
+const APP_VER='2026-12-13 重複規則修正版';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>Math.round(n||0).toLocaleString('zh-TW');
@@ -422,7 +422,8 @@ const HELP=[
 ['重複檢查',`
 <ul>
 <li><b>匯入時自動略過</b>：同一個圖片檔選兩次、QR Code 讀到已經記過的發票號碼。</li>
-<li><b>AI 判讀後比對</b>：發票號碼相同、同一個圖片檔（確定重複）；圖片幾乎一樣、同一天同金額同商店或同品項（可能重複）。</li>
+<li><b>AI 判讀後比對</b>：發票號碼相同、同一個圖片檔（確定重複）；圖片幾乎一樣而且同一天同金額、或同一天同金額同商店（可能重複）。</li>
+<li><b>發票號碼不同的一定不算重複</b>，所以財政部 App 同樣版面的截圖不會被誤判。</li>
 <li>在「待確認」右上、首頁提醒或「設定 → 重複檢查」進入。每組可以：<b>只留最早那筆</b>、<b>刪除這筆</b>，或按 <b>不是重複</b>（之後不再提醒）。</li>
 <li>刪錯了，下方會出現「復原」，5 秒內按就能救回。</li>
 </ul>`],
@@ -520,7 +521,8 @@ const popc=x=>{x=x-((x>>>1)&0x55555555);x=(x&0x33333333)+((x>>>2)&0x33333333);re
 function dupPairs(){
   if(DUPC&&DUPCV===DUPV)return DUPC;
   const L=S.receipts.filter(r=>r.status!=='pending'&&r.status!=='error'),ok=new Set(S.settings.notDup||[]),M=new Map();
-  const put=(a,b,why,sure)=>{if(a.id===b.id)return;const k=pairKey(a.id,b.id);if(ok.has(k))return;const o=M.get(k);if(!o||(sure&&!o.sure))M.set(k,{a:a.id,b:b.id,why,sure})};
+  const diffInv=(a,b)=>a.invNo&&b.invNo&&a.invNo!==b.invNo;
+  const put=(a,b,why,sure)=>{if(a.id===b.id||diffInv(a,b))return;const k=pairKey(a.id,b.id);if(ok.has(k))return;const o=M.get(k);if(!o||(sure&&!o.sure))M.set(k,{a:a.id,b:b.id,why,sure})};
   const bucket=(keyf,fn)=>{const g=new Map();for(const r of L){const k=keyf(r);if(!k)continue;(g.get(k)||g.set(k,[]).get(k)).push(r)}for(const arr of g.values())if(arr.length>1&&arr.length<60)for(let i=0;i<arr.length;i++)for(let j=i+1;j<arr.length;j++)fn(arr[i],arr[j])};
   bucket(r=>r.invNo,(a,b)=>put(a,b,`發票號碼相同（${a.invNo}）`,true));
   bucket(r=>r.fp,(a,b)=>put(a,b,'同一個圖片檔',true));
@@ -528,7 +530,7 @@ function dupPairs(){
   bucket(r=>r.date&&rTotal(r)>0?r.date+'|'+rTotal(r):'',(a,b)=>{if(a.invNo&&b.invNo)return;const sa=normStore(a.store),sb=normStore(b.store);
     if(!sa||!sb||sa.includes(sb)||sb.includes(sa))put(a,b,'同一天、同金額、同商店',false);else if(items(a)&&items(a)===items(b))put(a,b,'同一天、同金額、同品項',false)});
   const P=L.filter(r=>r.ph&&r.ph.length===16).map(r=>[r,parseInt(r.ph.slice(0,8),16)|0,parseInt(r.ph.slice(8),16)|0]);
-  for(let i=0;i<P.length;i++){const[a,x1,y1]=P[i];for(let j=i+1;j<P.length;j++){const[b,x2,y2]=P[j];if(popc(x1^x2)+popc(y1^y2)<=5)put(a,b,'圖片幾乎一樣',false)}}
+  for(let i=0;i<P.length;i++){const[a,x1,y1]=P[i];for(let j=i+1;j<P.length;j++){const[b,x2,y2]=P[j];if(popc(x1^x2)+popc(y1^y2)<=4&&rTotal(a)>0&&rTotal(a)===rTotal(b)&&(!a.date||!b.date||a.date===b.date))put(a,b,'圖片幾乎一樣，而且同一天同金額',false)}}
   DUPC=[...M.values()];DUPCV=DUPV;return DUPC;
 }
 function dupGroups(){
