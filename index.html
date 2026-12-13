@@ -133,7 +133,7 @@ table{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}td{padd
 {
 'use strict';
 /* ===== 工具 ===== */
-const APP_VER='2026-12-13 強化讀碼版';
+const APP_VER='2026-12-13 自動對獎版';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>Math.round(n||0).toLocaleString('zh-TW');
@@ -338,6 +338,49 @@ async function processQueue(){
   render();
 }
 
+/* ===== 對獎（統一發票特別獎～六獎） ===== */
+let WIN=null;
+async function loadWinning(){
+  try{const c=await ltx('meta','readonly',s=>s.get('win'));if(c)WIN=c}catch(e){}
+  try{const r=await fetch('winning.json?t='+Date.now(),{cache:'no-store'});if(r.ok){WIN=await r.json();ltx('meta','readwrite',s=>s.put(WIN,'win'))}}catch(e){}
+}
+const periodKey=date=>{if(!/^\d{4}-\d{2}/.test(date||''))return'';const y=+date.slice(0,4)-1911;let m=+date.slice(5,7);m=m%2?m:m-1;return`${y}${pad(m)}`};
+const periodLabel=k=>`${k.slice(0,3)}年${+k.slice(3)}-${+k.slice(3)+1}月`;
+const drawDate=k=>{const y=+k.slice(0,3)+1911,m=+k.slice(3)+2;return new Date(y+(m>12?1:0),(m>12?m-12:m)-1,25)};
+const PRIZES=[['特別獎',10000000],['特獎',2000000],['頭獎',200000],['二獎',40000],['三獎',10000],['四獎',4000],['五獎',1000],['六獎',200]];
+// 回傳：{st:'win',name,amount,k} / {st:'lose'} / {st:'wait',k} / {st:'none'}（沒有發票號碼）
+function prizeOf(r){
+  if(!r.invNo||!/^[A-Z]{2}\d{8}$/.test(r.invNo))return{st:'none'};
+  const k=periodKey(r.date);if(!k)return{st:'none'};
+  const P=WIN&&WIN.periods&&WIN.periods[k];if(!P)return{st:'wait',k};
+  const n=r.invNo.slice(2);
+  if(n===P.special)return{st:'win',name:'特別獎',amount:10000000,k};
+  if(n===P.grand)return{st:'win',name:'特獎',amount:2000000,k};
+  let best=0;for(const f of P.first){let d=0;while(d<8&&n[7-d]===f[7-d])d++;best=Math.max(best,d)}
+  if(best>=3)return{st:'win',...[null,null,null,{name:'六獎',amount:200},{name:'五獎',amount:1000},{name:'四獎',amount:4000},{name:'三獎',amount:10000},{name:'二獎',amount:40000},{name:'頭獎',amount:200000}][best],k};
+  if((P.extra||[]).includes(n.slice(5)))return{st:'win',name:'增開六獎',amount:200,k};
+  return{st:'lose',k};
+}
+const claimTxt=P=>P&&P.claim?`領獎期間 ${P.claim[0].replace(/-/g,'/')} ～ ${P.claim[1].replace(/-/g,'/')}`:'';
+function winList(){return S.receipts.filter(r=>r.status==='done').map(r=>({r,p:prizeOf(r)})).filter(x=>x.p.st==='win')}
+function vPrize(){
+  const today=ymd(new Date());
+  const recs=S.receipts.filter(r=>r.status==='done');
+  const keys=[...new Set([...Object.keys((WIN&&WIN.periods)||{}),...recs.map(r=>periodKey(r.date)).filter(Boolean)])].sort().reverse().slice(0,8);
+  const noInv=recs.filter(r=>prizeOf(r).st==='none').length;
+  let h=`<h2 style="font-size:24px;margin:18px 0 4px">對獎</h2><div class="mute">自動比對統一發票特別獎～六獎（紙本和雲端發票都適用）。號碼資料更新：${esc(WIN?.updated||'尚未取得')}</div>`;
+  const W=winList();
+  if(W.length)h+=`<sec style="border:2px solid var(--acc)"><h2 style="color:var(--acc);font-size:18px">中獎發票 ${W.length} 張・共 ${fmt(W.reduce((a,x)=>a+x.p.amount,0))}</h2>${W.sort((a,b)=>b.r.date.localeCompare(a.r.date)).map(({r,p})=>{const P=WIN.periods[p.k];const exp=P?.claim&&today>P.claim[1];return`<div class="recent"><span class="d">${esc(r.date.slice(5).replace('-','/'))}${r.thumb?`<img class="mini" src="${esc(r.thumb)}" alt="看大圖" data-img="${esc(r.id)}">`:''}</span><span class="s">${esc(p.name)}・${esc(r.invNo)}<span class="mute" style="display:block;font-weight:400;font-size:12px;white-space:normal">${esc(r.store||'')}　${exp?'<span class="up">已過領獎期限</span>':esc(claimTxt(P))}</span></span><b class="num" style="color:var(--acc)">${money(p.amount)}</b></div>`}).join('')}<div class="tip">紙本發票要帶「收執聯」到郵局或超商兌領；雲端發票若已設定自動匯款會直接入帳。中四獎以上會先扣 20% 所得稅。</div></sec>`;
+  for(const k of keys){
+    const P=WIN?.periods?.[k],mine=recs.filter(r=>periodKey(r.date)===k),ck=mine.filter(r=>r.invNo&&/^[A-Z]{2}\d{8}$/.test(r.invNo)),wins=ck.filter(r=>prizeOf(r).st==='win');
+    h+=`<sec><h2 style="margin:0;font-size:17px">${esc(P?.label||periodLabel(k))}</h2><div class="mute" style="font-size:13px">${P?esc(claimTxt(P)):`${drawDate(k).getFullYear()}/${drawDate(k).getMonth()+1}/25 開獎`}</div>`;
+    if(P)h+=`<div style="display:flex;flex-wrap:wrap;gap:6px 16px;margin:10px 0"><span><span class="mute">特別獎</span> <b class="num">${esc(P.special)}</b></span><span><span class="mute">特獎</span> <b class="num">${esc(P.grand)}</b></span><span><span class="mute">頭獎</span> <b class="num">${P.first.map(esc).join('　')}</b></span>${(P.extra||[]).length?`<span><span class="mute">增開六獎</span> <b class="num">${P.extra.map(esc).join('　')}</b></span>`:''}</div>`;
+    h+=`<div class="mute">你這期有 ${mine.length} 筆紀錄，其中 ${ck.length} 張有發票號碼${P?`，<b style="color:${wins.length?'var(--acc)':'var(--ink)'}">中獎 ${wins.length} 張</b>`:'，開獎後自動對獎'}</div></sec>`;
+  }
+  if(noInv)h+=`<div class="tip" style="padding:0 4px 16px">另有 ${noInv} 筆沒有發票號碼（收據、手動記帳或沒讀到），無法對獎。在待確認卡片上看得到發票號碼的才會對。</div>`;
+  $('#view').innerHTML=h;
+}
+
 /* ===== 重複稽核 ===== */
 const rTotal=r=>r.total!=null&&r.total>0?r.total:rSum(r);
 const normStore=x=>String(x||'').replace(/股份有限公司|有限公司|公司|門市|分店|店|\s/g,'').toLowerCase();
@@ -431,7 +474,7 @@ function go(v){S.view=v;render();window.scrollTo(0,0)}
 function render(){
   updateStatus();
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.view));
-  ({home:vHome,scan:vScan,review:vReview,report:vReport,setup:vSettings,audit:vAudit})[S.view]();
+  ({home:vHome,scan:vScan,review:vReview,report:vReport,setup:vSettings,audit:vAudit,prize:vPrize})[S.view]();
 }
 function vHome(){
   const P=periods(),al=buildAlerts(P),n=new Date(),[m,pm]=P.month,B=+S.settings.budget||0;
@@ -439,6 +482,9 @@ function vHome(){
   let h='';
   if(S.ready&&!S.settings.apiKey)h+=`<div class="alert">還沒設定 Claude API 金鑰，拍照可以存，但 AI 不會判斷。<a href="#" data-go="setup">去設定 →</a></div>`;
   if(rev)h+=`<div class="alert">有 ${rev} 張等你確認分類　<a href="#" data-go="review">去確認 →</a></div>`;
+  {const today=ymd(new Date()),W=winList().filter(x=>{const P=WIN.periods[x.p.k];return!P?.claim||today<=P.claim[1]});
+   if(W.length)h+=`<div class="alert ok" style="border-color:var(--acc);background:#e3f6e9;font-weight:700">恭喜！你有 ${W.length} 張發票中獎，共 ${fmt(W.reduce((a,x)=>a+x.p.amount,0))}　<a href="#" data-go="prize" style="color:var(--acc)">看中獎發票 →</a></div>`;
+   else{const ks=Object.keys(WIN?.periods||{}).sort(),lk=ks[ks.length-1];if(lk){const n=S.receipts.filter(r=>r.status==='done'&&periodKey(r.date)===lk&&prizeOf(r).st!=='none').length;if(n)h+=`<div class="alert ok">${esc(WIN.periods[lk].label)} 已開獎，你的 ${n} 張發票都沒中　<a href="#" data-go="prize" style="color:var(--acc)">看對獎 →</a></div>`}}}
   const dg=dupGroups();if(dg.length)h+=`<div class="alert" style="border-color:#d69e2e;background:#fffbea">發現 ${dg.length} 組可能重複的紀錄　<a href="#" data-go="audit">去檢查 →</a></div>`;
   if(pend)h+=`<div class="alert ok">${pend} 張照片等待 AI 判斷${!S.settings.apiKey?'（需先設定 API 金鑰）':navigator.onLine?'':'（連上網路後自動處理）'}</div>`;
   const pct=B?Math.min(100,m.t/B*100):0,dayPct=n.getDate()/lastDayOf(n.getFullYear(),n.getMonth())*100;
@@ -485,7 +531,7 @@ async function openViewer(id){
   st.addEventListener('touchmove',e=>{if(e.touches.length>1)e.preventDefault()},{passive:false});
   v.querySelector('[data-x]').focus();
 }
-function rowHTML(r){return`<div class="recent" data-edit="${esc(r.id)}" style="cursor:pointer"><span class="d">${esc(r.date.slice(5).replace('-','/'))}${r.thumb?`<img class="mini" src="${esc(r.thumb)}" alt="看大圖" data-img="${esc(r.id)}">`:''}</span><span class="s">${esc(r.store||r.items[0]?.name||'（未填）')}</span><b class="num">${money(rSum(r))}</b><span class="c">${r.items.map(i=>esc(i.name)+'・'+esc(i.category)).join('　')}</span></div>`}
+function rowHTML(r){return`<div class="recent" data-edit="${esc(r.id)}" style="cursor:pointer"><span class="d">${esc(r.date.slice(5).replace('-','/'))}${r.thumb?`<img class="mini" src="${esc(r.thumb)}" alt="看大圖" data-img="${esc(r.id)}">`:''}</span><span class="s">${esc(r.store||r.items[0]?.name||'（未填）')}</span><b class="num">${money(rSum(r))}</b><span class="c">${(p=>p.st==='win'?`<span class="newtag" style="background:var(--acc)">${esc(p.name)} ${money(p.amount)}</span> `:'')(prizeOf(r))}${r.items.map(i=>esc(i.name)+'・'+esc(i.category)).join('　')}</span></div>`}
 function vScan(){
   $('#view').innerHTML=`<sec style="border:0"><h2 style="font-size:24px;margin-top:8px">記一筆</h2>
   <button class="btn red full" data-act="cam" style="min-height:56px;font-size:17px">拍發票 / 收據</button>
@@ -620,6 +666,7 @@ function vSettings(){
   <div class="tip">金鑰到 console.anthropic.com 的 API Keys 建立。金鑰和所有記帳資料只存在這支手機，不會上傳到其他地方；換手機前請先「匯出備份」。</div></sec>
   <sec><h2>類別（點一下改名或刪除）</h2>${S.cats.map((c,i)=>`<button class="chip" data-cat="${i}">${esc(c)}</button>`).join('')}<div style="margin-top:10px"><button class="btn sec" data-act="addcat">＋ 新增類別</button></div>
   <div class="tip">已學會 ${Object.keys(S.rules).length} 個品名的分類，下次遇到會自動套用。</div></sec>
+  <sec><h2>對獎</h2><div class="mute">每期開獎後自動更新中獎號碼並對獎。</div><button class="btn sec" style="margin-top:10px" data-go="prize">看對獎結果</button></sec>
   <sec><h2>重複檢查</h2><div class="mute">批次匯入後可以檢查有沒有記重複。</div><button class="btn sec" style="margin-top:10px" data-go="audit">開始檢查</button></sec>
   <sec><h2>發票照片</h2><div class="mute" id="usage">計算使用空間中…</div>
   <label class="f" for="sOld">刪除幾個月以前的照片（帳目會保留）</label><div class="row"><select id="sOld"><option value="3">3 個月</option><option value="6" selected>6 個月</option><option value="12">12 個月</option></select><button class="btn sec" data-act="clean" style="flex:none">刪除</button></div></sec>
@@ -691,7 +738,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.view!==
 setInterval(processQueue,60000);
 if('serviceWorker' in navigator){let re=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(re)return;re=true;location.reload()});navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{})}
 render();
-load().then(()=>{render();processQueue()}).catch(e=>{$('#view').innerHTML='<div class="alert">無法開啟資料庫：'+esc(e.message)+'</div>'});
+load().then(async()=>{render();await loadWinning();render();processQueue()}).catch(e=>{$('#view').innerHTML='<div class="alert">無法開啟資料庫：'+esc(e.message)+'</div>'});
 }
 </script>
 </body>
